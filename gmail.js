@@ -148,13 +148,20 @@ async function lireReglages() {
 const base64 = texte => btoa(Array.from(new TextEncoder().encode(texte), o => String.fromCharCode(o)).join(''));
 
 /** Applique des choix { adresse: 'gardee' | 'a_quitter' | '' } sans écraser le reste. */
-async function enregistrerChoix(choix) {
-  let { reglages, ids, label } = await lireReglages();
+function enregistrerChoix(choix) {
   const jour = new Date().toLocaleDateString('sv-SE');
-  for (const [a, c] of Object.entries(choix)) {
-    if (c) reglages.newsletters[a] = { choix: c, date: jour };
-    else delete reglages.newsletters[a];
-  }
+  return modifierReglages(reglages => {
+    for (const [a, c] of Object.entries(choix)) {
+      if (c) reglages.newsletters[a] = { choix: c, date: jour };
+      else delete reglages.newsletters[a];
+    }
+  });
+}
+
+/** Relit les réglages, les modifie, puis remplace le mail qui les contient. */
+async function modifierReglages(changer) {
+  let { reglages, ids, label } = await lireReglages();
+  changer(reglages);
   label = label || (await gmail('labels', { name: REGLAGES })).id;
   const moi = localStorage.getItem('adresse');
   const mail = ['From: ' + moi, 'To: ' + moi,

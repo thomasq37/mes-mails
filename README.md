@@ -19,3 +19,9 @@ depuis le navigateur : ni serveur, ni mot de passe, ni mail dans ce dépôt.
 Le ménage quotidien et les désabonnements sont faits par un autre dépôt, avec GitHub
 Actions. Les choix de newsletters passent par un mail de Gmail, sous le libellé
 `Reglages Mes mails`.
+
+## Bulle et notifications
+
+L'onglet Ménage permet d'inscrire l'appareil. Sur iPhone, la page doit d'abord être ajoutée à
+l'écran d'accueil, avec « Ouvrir comme app web » activé. Les notifications sont envoyées,
+chiffrées, par un script Google privé qui trie la boîte chaque minute.

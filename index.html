@@ -2,12 +2,13 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://gmail.googleapis.com; img-src 'self' data: blob:; frame-src blob:; object-src blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://gmail.googleapis.com; img-src 'self' data: blob:; frame-src blob:; object-src blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mes mails</title>
 <link rel="icon" type="image/png" href="icone.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icone.png">
 <meta name="apple-mobile-web-app-title" content="Mes mails">
 <link rel="stylesheet" href="style.css">
@@ -35,6 +36,7 @@
 <div id="message" role="status"></div>
 <script src="config.js"></script>
 <script src="gmail.js"></script>
+<script src="notifications.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

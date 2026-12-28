@@ -43,12 +43,19 @@ $('quitter').onclick = () => {
 };
 $('actualiser').onclick = () => { domaines = null; onglet(vue); };
 
+/** Mail touché dans une notification : gardé le temps d'une éventuelle connexion. */
+function ouvrirDepuisNotification(id) {
+  sessionStorage.setItem('mail', id);
+  if (jeton() && !$('app').hidden) onglet('mails');
+}
+
 async function demarrer() {
   try {
     localStorage.setItem('adresse', (await gmail('profile')).emailAddress);
     $('connexion').hidden = true;
     $('app').hidden = false;
-    onglet(sessionStorage.getItem('vue') || 'mails');
+    onglet(sessionStorage.getItem('mail') ? 'mails' : sessionStorage.getItem('vue') || 'mails');
+    majBulle();
   } catch (e) { montrerConnexion(e.message); }
 }
 
@@ -85,7 +92,15 @@ async function lireDomaines(progres) {
 async function vueMails(colonnes) {
   const cote = el('aside', { className: 'dossiers' }, attendre()), lecture = el('section', { className: 'lecture' });
   colonnes.replaceChildren(cote, lecture);
-  if (aOuvrir) {
+  const notifie = sessionStorage.getItem('mail');
+  sessionStorage.removeItem('mail');
+  if (notifie) {
+    colonnes.classList.add('ouvert');
+    domaines = null; // le nouveau mail change les compteurs
+    ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux domaines').catch(e => {
+      lecture.replaceChildren(el('p', { textContent: e.code === 404 ? 'Ce mail n’existe plus.' : e.message }));
+    });
+  } else if (aOuvrir) {
     const id = aOuvrir;
     aOuvrir = '';
     colonnes.classList.add('ouvert');
@@ -166,6 +181,7 @@ function boutonToutLu(colonnes, d, revenir) {
     try {
       const ids = await identifiants('', [d.id, 'UNREAD']);
       await modifier(ids, [], ['UNREAD']);
+      majBulle();
       d.nonLus = 0;
       // Un même mail peut aussi compter dans la boîte de réception ou Anciens.
       await Promise.all((domaines?.fixes || []).filter(f => f !== d).map(async f => {
@@ -188,6 +204,7 @@ function boutonSupprimer(d) {
     try {
       const ids = await identifiants('-is:starred', d.id);
       await modifier(ids, ['TRASH'], ['INBOX']);
+      majBulle();
       const reste = (await gmail('messages?' + param({ labelIds: d.id, maxResults: 1 }))).messages;
       if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
       dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''));
@@ -241,6 +258,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
     el('button', { textContent: retour, onclick: revenir }),
     el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
       await modifier([id], ['UNREAD'], []);
+      majBulle();
       compter(1);
       revenir();
     }) }),
@@ -252,6 +270,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   lecture.scrollTop = 0;
   if ((m.labelIds || []).includes('UNREAD')) {
     await modifier([id], [], ['UNREAD']);
+    majBulle();
     compter(-1);
   }
 }
@@ -266,7 +285,21 @@ const extension = nom => nom.includes('.') ? nom.split('.').pop().toLowerCase() 
 function ligneFichier(f, detail) {
   const nom = f.p.filename || 'sans nom', apercu = APERCUS[extension(nom)];
   const contenu = async type => new Blob([octets(await donnees(f.id, f.p))], { type });
+  // Dans l'app de l'écran d'accueil, l'iPhone n'ouvre ni PDF ni téléchargement : on passe
+  // par son menu de partage, qui demande un second appui une fois le fichier chargé.
+  const partager = async () => {
+    const fichier = new File([await contenu(apercu || f.p.mimeType || 'application/octet-stream')], nom, { type: apercu || f.p.mimeType });
+    if (!navigator.canShare?.({ files: [fichier] })) return dire('Ouvrez ce mail dans Gmail pour voir ce fichier.');
+    const boite = el('dialog', { 'aria-label': nom }, el('p', { textContent: nom }), el('div', { className: 'actions' },
+      el('button', { className: 'fort', textContent: 'Ouvrir ou enregistrer', onclick: () => navigator.share({ files: [fichier] })
+        .then(() => boite.close(), e => { if (e.name !== 'AbortError') dire('Partage impossible : ' + e.message); }) }),
+      el('button', { textContent: 'Fermer', onclick: () => boite.close() })));
+    boite.onclose = () => boite.remove();
+    document.body.append(boite);
+    boite.showModal();
+  };
   const voir = async () => {
+    if (apercu === 'application/pdf' && surIphone && enApp()) return partager();
     if (apercu === 'application/pdf') {
       const onglet = open('', '_blank'); // avant l'attente, sinon le navigateur le bloque
       try {
@@ -283,6 +316,7 @@ function ligneFichier(f, detail) {
     boite.showModal();
   };
   const telecharger = async () => {
+    if (surIphone && enApp()) return partager();
     const url = URL.createObjectURL(await contenu('application/octet-stream'));
     el('a', { href: url, download: nom }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -414,7 +448,7 @@ async function vueMenage(haut) {
   await enregistrer();
   const r = (await lireReglages()).reglages.rapport;
   const li = texte => el('li', { textContent: texte });
-  haut.replaceChildren(el('h2', { textContent: 'Chaque matin, automatiquement' }), el('ol', {},
+  haut.replaceChildren(blocNotifications(), el('h2', { textContent: 'Chaque matin, automatiquement' }), el('ol', {},
     li('Newsletters refusées : désabonnement, mails à la corbeille.'), li('Expéditeurs silencieux depuis un an : vers Anciens.'),
     li('Boîte de réception : classée par domaine, ou par expéditeur pour Gmail, Yahoo, Orange…'), li('Domaines sans aucun mail : retirés.')),
     el('p', {}, el('a', { className: 'bouton', href: LIEN_MENAGE, target: '_blank', rel: 'noreferrer', textContent: 'Lancer maintenant sur GitHub' })),
@@ -429,6 +463,9 @@ async function vueMenage(haut) {
 // ---------- Départ ----------
 if (top !== self) document.body.replaceChildren(); // jamais dans la page d'un autre site
 else {
+  const mail = new URLSearchParams(location.search).get('mail');
+  if (/^[\w-]+$/.test(mail || '')) sessionStorage.setItem('mail', mail);
+  if (mail) history.replaceState(null, '', location.pathname + location.hash);
   const raison = retourConnexion();
   if (jeton()) demarrer();
   else if (CLIENT_ID && !raison && localStorage.getItem('adresse') && !sessionStorage.getItem('essai')) connecter(true);
