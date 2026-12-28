@@ -145,7 +145,7 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
       el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
-      d.domaine ? boutonSupprimer(d) : ''),
+      d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
         el('button', { textContent: 'Plus récents', disabled: jetons.length < 2, onclick: () => ouvrirListe(colonnes, d, jetons.slice(0, -1)) }),
@@ -156,6 +156,27 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
     if (tour === lecture.tour) lecture.replaceChildren(el('p', { textContent: e.message }),
       el('button', { textContent: 'Réessayer', onclick: () => ouvrirListe(colonnes, d, jetons) }));
   }
+}
+
+function boutonToutLu(colonnes, d, revenir) {
+  const lecture = colonnes.lastChild;
+  const b = el('button', { textContent: 'Tout marquer comme lu', onclick: async () => {
+    const tour = lecture.tour;
+    b.disabled = true;
+    try {
+      const ids = await identifiants('', [d.id, 'UNREAD']);
+      await modifier(ids, [], ['UNREAD']);
+      d.nonLus = 0;
+      // Un même mail peut aussi compter dans la boîte de réception ou Anciens.
+      await Promise.all((domaines?.fixes || []).filter(f => f !== d).map(async f => {
+        f.nonLus = (await gmail('labels/' + f.id)).messagesUnread || 0;
+      }));
+      dire(nb(ids.length, 'mail') + (ids.length > 1 ? ' marqués comme lus.' : ' marqué comme lu.'));
+      if (domaines && colonnes.isConnected) dessinerDossiers(colonnes);
+      if (tour === lecture.tour) revenir(); // sauf si autre chose a été ouvert entre-temps
+    } catch (e) { erreur(e); b.disabled = false; }
+  } });
+  return b;
 }
 
 function boutonSupprimer(d) {
