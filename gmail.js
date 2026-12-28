@@ -1,0 +1,169 @@
+'use strict';
+// Connexion à Google et accès à l'API Gmail, sans aucun intermédiaire.
+const PORTEE = 'https://www.googleapis.com/auth/gmail.modify';
+const API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+const REGLAGES = 'Reglages Mes mails';
+
+class Expiree extends Error {}
+
+// ---------- Connexion ----------
+function connecter(silencieux) {
+  const etat = crypto.randomUUID();
+  sessionStorage.setItem('etat', etat);
+  if (silencieux) sessionStorage.setItem('essai', '1');
+  const p = new URLSearchParams({ client_id: CLIENT_ID, redirect_uri: location.origin + location.pathname,
+    response_type: 'token', scope: PORTEE, state: etat });
+  const adresse = localStorage.getItem('adresse');
+  if (adresse) p.set('login_hint', adresse);
+  if (silencieux) p.set('prompt', 'none');
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+}
+
+/** Au retour de Google : enregistre l'accès. Renvoie un message à afficher, ou ''. */
+function retourConnexion() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (!p.has('access_token') && !p.has('error')) return '';
+  history.replaceState(null, '', location.pathname);
+  const attendu = sessionStorage.getItem('etat'), silencieux = sessionStorage.getItem('essai');
+  sessionStorage.removeItem('etat');
+  if (!attendu || p.get('state') !== attendu) return 'Connexion interrompue, recommencez.';
+  if (p.has('error')) return silencieux ? '' : 'Google a refusé la connexion (' + p.get('error') + ').';
+  if (!(p.get('scope') || '').split(' ').includes(PORTEE)) return 'Il faut cocher l’accès à Gmail dans la fenêtre de Google.';
+  sessionStorage.removeItem('essai');
+  sessionStorage.setItem('jeton', p.get('access_token'));
+  sessionStorage.setItem('fin', Date.now() + (Number(p.get('expires_in')) - 60) * 1000);
+  return '';
+}
+
+function jeton() {
+  return Date.now() < Number(sessionStorage.getItem('fin')) ? sessionStorage.getItem('jeton') : '';
+}
+
+function oublierJeton() {
+  sessionStorage.removeItem('jeton');
+  sessionStorage.removeItem('fin');
+}
+
+// ---------- Requêtes ----------
+let actives = 0;
+const attente = [];
+const pause = ms => new Promise(ok => setTimeout(ok, ms));
+
+async function gmail(chemin, corps, methode) {
+  if (actives >= 12) await new Promise(ok => attente.push(ok));
+  actives++;
+  try {
+    for (let essai = 0; ; essai++) {
+      const j = jeton();
+      if (!j) throw new Expiree('Session expirée.');
+      let rep;
+      try {
+        rep = await fetch(API + chemin, { method: methode || (corps ? 'POST' : 'GET'),
+          headers: { Authorization: 'Bearer ' + j, ...(corps ? { 'Content-Type': 'application/json' } : {}) },
+          body: corps ? JSON.stringify(corps) : undefined });
+      } catch (e) {
+        throw new Error('Pas de connexion à Gmail. Vérifiez Internet et réessayez.');
+      }
+      if (rep.ok) return rep.status === 204 ? {} : JSON.parse(await rep.text() || '{}');
+      if (rep.status === 401) { oublierJeton(); throw new Expiree('Session expirée.'); }
+      const texte = await rep.text();
+      const limite = rep.status === 429 || rep.status >= 500 || (rep.status === 403 && /rateLimit|quotaExceeded/i.test(texte));
+      if (limite && essai < 5) { await pause(500 * 2 ** essai + Math.random() * 300); continue; }
+      if (/accessNotConfigured|SERVICE_DISABLED/.test(texte)) throw new Error('L’API Gmail n’est pas activée dans votre projet Google Cloud.');
+      const err = new Error(limite ? 'Gmail limite les demandes, réessayez dans une minute.' : 'Gmail a répondu ' + rep.status + '.');
+      err.code = rep.status;
+      throw err;
+    }
+  } finally {
+    actives--;
+    if (attente.length) attente.shift()();
+  }
+}
+
+const param = o => Object.entries(o).flatMap(([k, v]) => [].concat(v)
+  .filter(x => x !== '' && x !== undefined).map(x => k + '=' + encodeURIComponent(x))).join('&');
+
+async function identifiants(q, labelIds) {
+  const ids = [];
+  let pageToken = '';
+  do {
+    const r = await gmail('messages?' + param({ q, labelIds, pageToken, maxResults: 500 }));
+    (r.messages || []).forEach(m => ids.push(m.id));
+    pageToken = r.nextPageToken || '';
+  } while (pageToken);
+  return ids;
+}
+
+async function modifier(ids, addLabelIds, removeLabelIds) {
+  for (let i = 0; i < ids.length; i += 1000)
+    await gmail('messages/batchModify', { ids: ids.slice(i, i + 1000), addLabelIds, removeLabelIds });
+}
+
+const libelles = async () => (await gmail('labels')).labels || [];
+
+// ---------- Contenu ----------
+function octets(base64url) {
+  const b = atob(base64url.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(b, c => c.charCodeAt(0));
+}
+const entete = (m, nom) => ((m.payload || m).headers || []).find(h => h.name.toLowerCase() === nom)?.value || '';
+
+function personne(texte) {
+  const m = /^\s*(?:"((?:\\.|[^"\\])*)"|([^<]*?))\s*<([^<>]+)>/.exec(texte);
+  return m ? { nom: (m[1] || m[2] || '').replace(/\\(.)/g, '$1').trim(), adresse: m[3].toLowerCase() }
+    : { nom: '', adresse: texte.trim().toLowerCase() };
+}
+
+function decoderTexte(donnees, jeu) {
+  const o = octets(donnees);
+  if (!/^(iso-2022|utf-16)/i.test(jeu)) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(o); } catch (e) { /* autre codage */ }
+  }
+  try { return new TextDecoder(jeu || 'latin1').decode(o); } catch (e) { return new TextDecoder('latin1').decode(o); }
+}
+
+/** Toutes les parties d'un mail, à plat ; un mail joint reste un seul fichier. */
+function parties(p) {
+  return p.parts && p.mimeType !== 'message/rfc822' ? p.parts.flatMap(parties) : [p];
+}
+const jointe = p => !!p.filename || /^\s*attachment/i.test(entete(p, 'content-disposition'));
+
+async function donnees(id, p) {
+  return p.body?.data || (p.body?.attachmentId
+    ? (await gmail('messages/' + id + '/attachments/' + p.body.attachmentId)).data || '' : '');
+}
+
+// ---------- Réglages partagés avec le ménage ----------
+async function lireReglages() {
+  const label = (await libelles()).find(l => l.name === REGLAGES);
+  const ids = label ? await identifiants('', label.id) : [];
+  if (!ids.length) return { reglages: { newsletters: {} }, ids, label: label?.id };
+  // Le plus récent, si deux appareils ont enregistré en même temps.
+  const mails = await Promise.all(ids.slice(0, 5).map(id => gmail('messages/' + id + '?format=full')));
+  mails.sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+  const p = parties(mails[0].payload).find(x => x.mimeType === 'text/plain');
+  return { reglages: { newsletters: {}, ...JSON.parse(decoderTexte(await donnees(mails[0].id, p), 'utf-8')) }, ids, label: label.id };
+}
+
+const base64 = texte => btoa(Array.from(new TextEncoder().encode(texte), o => String.fromCharCode(o)).join(''));
+
+/** Applique des choix { adresse: 'gardee' | 'a_quitter' | '' } sans écraser le reste. */
+async function enregistrerChoix(choix) {
+  let { reglages, ids, label } = await lireReglages();
+  const jour = new Date().toLocaleDateString('sv-SE');
+  for (const [a, c] of Object.entries(choix)) {
+    if (c) reglages.newsletters[a] = { choix: c, date: jour };
+    else delete reglages.newsletters[a];
+  }
+  label = label || (await gmail('labels', { name: REGLAGES })).id;
+  const moi = localStorage.getItem('adresse');
+  const mail = ['From: ' + moi, 'To: ' + moi,
+    'Subject: =?utf-8?B?' + base64('Réglages de Mes mails (ne pas supprimer)') + '?=',
+    'Date: ' + new Date().toUTCString().replace('GMT', '+0000'), 'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    base64(JSON.stringify(reglages)).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+  await gmail('messages', { labelIds: [label],
+    raw: btoa(mail).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
+  if (ids.length) await modifier(ids, ['TRASH'], []);
+  return reglages;
+}

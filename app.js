@@ -1,0 +1,415 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const zone = $('contenu');
+const VUES = { mails: vueMails, fichiers: vueFichiers, newsletters: vueNewsletters, menage: vueMenage };
+let vue = 'mails', domaines = null, dossier = null, aOuvrir = '', minuteur;
+let filtre = { recherche: '', type: '', logos: false };
+
+function el(balise, props, ...enfants) {
+  const e = document.createElement(balise);
+  for (const [k, v] of Object.entries(props || {})) k.includes('-') || k === 'role' ? e.setAttribute(k, v) : e[k] = v;
+  e.append(...enfants.filter(x => x !== null && x !== undefined && x !== ''));
+  return e;
+}
+function dire(texte) {
+  $('message').textContent = texte;
+  clearTimeout(minuteur);
+  minuteur = setTimeout(() => $('message').textContent = '', 6000);
+}
+const nb = (n, mot) => n.toLocaleString('fr-FR') + ' ' + mot + (n > 1 ? 's' : '');
+const date = (ms, heure) => ms ? new Date(Number(ms)).toLocaleString('fr-FR',
+  heure ? { dateStyle: 'long', timeStyle: 'short' } : { dateStyle: 'short' }) : '';
+const poids = o => o < 1e6 ? Math.max(1, Math.round(o / 1000)) + ' Ko'
+  : (o / 1e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' Mo';
+function erreur(e) {
+  if (e instanceof Expiree) montrerConnexion('Votre session a expiré, reconnectez-vous.');
+  else dire(e.message);
+}
+const essayer = f => async (...a) => { try { await f(...a); } catch (e) { erreur(e); } };
+const attendre = texte => el('p', { className: 'petit', textContent: texte || 'Chargement…' });
+
+// ---------- Connexion ----------
+function montrerConnexion(raison) {
+  $('app').hidden = true;
+  $('connexion').hidden = false;
+  $('raison').textContent = CLIENT_ID ? raison || '' : 'Il manque l’identifiant Google dans config.js : suivez le README.';
+  $('entrer').disabled = !CLIENT_ID;
+}
+$('entrer').onclick = () => connecter(false);
+$('quitter').onclick = () => {
+  sessionStorage.clear();
+  localStorage.removeItem('adresse');
+  location.reload();
+};
+$('actualiser').onclick = () => { domaines = null; onglet(vue); };
+
+async function demarrer() {
+  try {
+    localStorage.setItem('adresse', (await gmail('profile')).emailAddress);
+    $('connexion').hidden = true;
+    $('app').hidden = false;
+    onglet(sessionStorage.getItem('vue') || 'mails');
+  } catch (e) { montrerConnexion(e.message); }
+}
+
+async function onglet(v) {
+  vue = VUES[v] ? v : 'mails';
+  sessionStorage.setItem('vue', vue);
+  document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.vue === vue));
+  const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
+  zone.replaceChildren(haut);
+  try { await VUES[moi](haut); } catch (e) {
+    erreur(e);
+    if (haut.isConnected) haut.replaceChildren(el('div', { className: 'etroit' }, el('p', { textContent: e.message }),
+      el('button', { textContent: 'Réessayer', onclick: () => onglet(moi) })));
+  }
+}
+document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => onglet(b.dataset.vue));
+
+// ---------- Mails ----------
+async function lireDomaines(progres) {
+  const tous = await libelles();
+  const voulus = tous.filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || l.id === 'INBOX');
+  let faits = 0;
+  const details = await Promise.all(voulus.map(async l => {
+    let d = {};
+    try { d = await gmail('labels/' + l.id); } catch (e) { if (e.code !== 404) throw e; }
+    progres(++faits, voulus.length);
+    return { id: l.id, nom: l.name.replace('Domaines/', ''), titre: l.id === 'INBOX' ? 'Boîte de réception' : l.name.replace('Domaines/', ''),
+      domaine: l.name.startsWith('Domaines/'), nonLus: d.messagesUnread || 0, total: d.messagesTotal || 0 };
+  }));
+  domaines = { fixes: details.filter(d => !d.domaine).sort((a, b) => (b.id === 'INBOX') - (a.id === 'INBOX')),
+    liste: details.filter(d => d.domaine && d.total) };
+}
+
+async function vueMails(colonnes) {
+  const cote = el('aside', { className: 'dossiers' }, attendre()), lecture = el('section', { className: 'lecture' });
+  colonnes.replaceChildren(cote, lecture);
+  if (aOuvrir) {
+    const id = aOuvrir;
+    aOuvrir = '';
+    colonnes.classList.add('ouvert');
+    ouvrirMail(colonnes, id, () => onglet('fichiers'), 'Retour aux pièces jointes').catch(erreur);
+  } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
+  if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  dessinerDossiers(colonnes);
+}
+
+function dessinerDossiers(colonnes) {
+  const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
+  const bouton = d => el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
+    'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
+    el('span', { className: 'nom', textContent: d.titre }),
+    d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
+    el('span', { className: 'petit', textContent: d.total }));
+  const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
+  const liste = el('div');
+  const dessiner = () => {
+    const mot = recherche.value.trim().toLowerCase();
+    const ok = domaines.liste.filter(d => d.nom.toLowerCase().includes(mot))
+      .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
+    const nonLus = ok.filter(d => d.nonLus), lus = ok.filter(d => !d.nonLus);
+    liste.replaceChildren(...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
+      ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
+  };
+  recherche.oninput = dessiner;
+  recherche.onkeydown = e => {
+    const q = recherche.value.trim();
+    if (e.key === 'Enter' && q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q });
+  };
+  dessiner();
+  cote.replaceChildren(recherche, el('p', { className: 'petit', textContent: 'Entrée pour chercher dans tous les mails.' }),
+    ...domaines.fixes.map(bouton), liste);
+  cote.scrollTop = haut;
+}
+
+async function ouvrirListe(colonnes, d, jetons = ['']) {
+  const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
+  dossier = d.id || null;
+  colonnes.classList.add('ouvert');
+  if (domaines) dessinerDossiers(colonnes);
+  lecture.replaceChildren(attendre());
+  try {
+    const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
+    const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' +
+      param({ format: 'metadata', metadataHeaders: ['From', 'Subject'] }))));
+    if (tour !== lecture.tour) return; // un autre dossier a été ouvert entre-temps
+    const revenir = () => ouvrirListe(colonnes, d, jetons);
+    const lignes = mails.map(m => {
+      const de = personne(entete(m, 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
+      return el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
+        el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (de.nom || de.adresse) }),
+        el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
+        el('span', { className: 'petit', textContent: date(m.internalDate) }));
+    });
+    lecture.replaceChildren(el('div', { className: 'barre' },
+      el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
+      el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
+      d.domaine ? boutonSupprimer(d) : ''),
+      lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
+      jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
+        el('button', { textContent: 'Plus récents', disabled: jetons.length < 2, onclick: () => ouvrirListe(colonnes, d, jetons.slice(0, -1)) }),
+        el('button', { textContent: 'Plus anciens', disabled: !r.nextPageToken, onclick: () => ouvrirListe(colonnes, d, [...jetons, r.nextPageToken]) })) : '');
+    lecture.scrollTop = 0;
+  } catch (e) {
+    erreur(e);
+    if (tour === lecture.tour) lecture.replaceChildren(el('p', { textContent: e.message }),
+      el('button', { textContent: 'Réessayer', onclick: () => ouvrirListe(colonnes, d, jetons) }));
+  }
+}
+
+function boutonSupprimer(d) {
+  const boite = el('div', { className: 'actions' });
+  const debut = el('button', { className: 'discret danger', textContent: 'Supprimer tout' });
+  const non = el('button', { textContent: 'Annuler', onclick: () => boite.replaceChildren(debut) });
+  const oui = el('button', { className: 'danger', textContent: 'Mettre ' + nb(d.total, 'mail') + ' à la corbeille', onclick: async () => {
+    oui.disabled = non.disabled = true;
+    try {
+      const ids = await identifiants('-is:starred', d.id);
+      await modifier(ids, ['TRASH'], ['INBOX']);
+      const reste = (await gmail('messages?' + param({ labelIds: d.id, maxResults: 1 }))).messages;
+      if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
+      dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''));
+      domaines = null;
+      dossier = null;
+      onglet('mails');
+    } catch (e) { erreur(e); boite.replaceChildren(debut); }
+  } });
+  debut.onclick = () => {
+    if (d.nom === 'moi') dire('Attention : ce sont vos propres mails, documents compris.');
+    boite.replaceChildren(oui, non);
+    non.focus();
+  };
+  boite.append(debut);
+  return boite;
+}
+
+const echapper = t => t.replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+
+async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') {
+  const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
+  lecture.replaceChildren(attendre());
+  const m = await gmail('messages/' + id + '?format=full');
+  const tout = parties(m.payload), corps = tout.filter(p => !jointe(p));
+  const p = corps.find(x => x.mimeType === 'text/html') || corps.find(x => x.mimeType === 'text/plain');
+  let page = p ? decoderTexte(await donnees(id, p), /charset="?([^";\s]+)/i.exec(entete(p, 'content-type'))?.[1] || '') : '';
+  if (!p) page = '(mail sans texte)';
+  else if (p.mimeType === 'text/plain') page = '<pre style="white-space:pre-wrap;font:inherit">' + echapper(page) + '</pre>';
+  else for (const i of tout) { // images placées dans le texte du mail
+    const cid = entete(i, 'content-id').replace(/[<>\s]/g, '');
+    if (cid && /^image\/(png|jpeg|gif)$/.test(i.mimeType) && page.includes('cid:' + cid)) {
+      const d = await donnees(id, i);
+      page = page.replaceAll('cid:' + cid, 'data:' + i.mimeType + ';base64,' + d.replace(/-/g, '+').replace(/_/g, '/'));
+    }
+  }
+  if (tour !== lecture.tour) return;
+  const cadre = el('iframe', { title: 'Contenu du mail', sandbox: 'allow-popups allow-popups-to-escape-sandbox' });
+  cadre.srcdoc = '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><base target="_blank">' +
+    '<style>body{font:15px/1.5 system-ui,sans-serif;margin:16px;color:#1c2330;background:#fff;overflow-wrap:anywhere}img{max-width:100%}</style>' + page;
+  const de = personne(entete(m, 'from')), ref = entete(m, 'message-id').replace(/[<>\s]/g, '');
+  const lien = 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(localStorage.getItem('adresse')) +
+    '#search/' + encodeURIComponent('rfc822msgid:' + ref);
+  // Garde les compteurs de la liste à jour sans tout relire.
+  const compter = n => {
+    if (!domaines) return;
+    [...domaines.fixes, ...domaines.liste].filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
+    dessinerDossiers(colonnes);
+  };
+  const fichiers = tout.filter(jointe);
+  lecture.replaceChildren(el('div', { className: 'barre' },
+    el('button', { textContent: retour, onclick: revenir }),
+    el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
+      await modifier([id], ['UNREAD'], []);
+      compter(1);
+      revenir();
+    }) }),
+    ref ? el('a', { href: lien, target: '_blank', rel: 'noreferrer', textContent: 'Répondre dans Gmail' }) : ''),
+    el('h1', { textContent: entete(m, 'subject') || '(aucun objet)' }),
+    el('p', { className: 'petit', textContent: 'De ' + (de.nom ? de.nom + ' <' + de.adresse + '>' : de.adresse) + ' · ' + date(m.internalDate, true) + ' · à ' + entete(m, 'to') }),
+    fichiers.length ? el('div', { className: 'liste' }, ...fichiers.map(f => ligneFichier({ id, p: f }))) : '',
+    cadre, el('p', { className: 'petit', textContent: 'Les images distantes sont bloquées : elles servent souvent à savoir si vous avez lu le mail.' }));
+  lecture.scrollTop = 0;
+  if ((m.labelIds || []).includes('UNREAD')) {
+    await modifier([id], [], ['UNREAD']);
+    compter(-1);
+  }
+}
+
+// ---------- Pièces jointes ----------
+const EXT = { pdf: 'pdf', image: 'jpg jpeg png gif webp heic heif bmp tif tiff svg', document: 'doc docx odt rtf txt pages ppt pptx odp key',
+  tableur: 'xls xlsx xlsm ods csv numbers' };
+const NOMS = [['', 'Tout'], ['pdf', 'PDF'], ['image', 'Images'], ['document', 'Documents'], ['tableur', 'Tableurs']];
+const APERCUS = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+const extension = nom => nom.includes('.') ? nom.split('.').pop().toLowerCase() : '';
+
+function ligneFichier(f, detail) {
+  const nom = f.p.filename || 'sans nom', apercu = APERCUS[extension(nom)];
+  const contenu = async type => new Blob([octets(await donnees(f.id, f.p))], { type });
+  const voir = async () => {
+    if (apercu === 'application/pdf') {
+      const onglet = open('', '_blank'); // avant l'attente, sinon le navigateur le bloque
+      try {
+        const url = URL.createObjectURL(await contenu(apercu));
+        if (onglet) onglet.location.replace(url); else dire('Autorisez les fenêtres pour voir le PDF, ou téléchargez-le.');
+        setTimeout(() => URL.revokeObjectURL(url), 600000);
+      } catch (e) { onglet?.close(); throw e; }
+      return;
+    }
+    const url = URL.createObjectURL(await contenu(apercu));
+    const boite = el('dialog', { 'aria-label': nom }, el('button', { textContent: 'Fermer', onclick: () => boite.close() }), el('img', { src: url, alt: nom }));
+    boite.onclose = () => { boite.remove(); URL.revokeObjectURL(url); };
+    document.body.append(boite);
+    boite.showModal();
+  };
+  const telecharger = async () => {
+    const url = URL.createObjectURL(await contenu('application/octet-stream'));
+    el('a', { href: url, download: nom }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  const bouton = (texte, action) => {
+    const b = el('button', { textContent: texte, 'aria-label': texte + ' ' + nom, onclick: async () => {
+      b.disabled = true;
+      await essayer(action)();
+      b.disabled = false;
+    } });
+    return b;
+  };
+  return el('div', { className: 'ligne' }, el('div', {}, el('strong', { textContent: nom }),
+    el('div', { className: 'petit', textContent: [detail, poids(f.p.body?.size || 0)].filter(Boolean).join(' · ') })),
+    el('div', { className: 'actions' }, apercu ? bouton('Voir', voir) : '', bouton('Télécharger', telecharger),
+      detail ? el('button', { className: 'discret', textContent: 'Ouvrir le mail', onclick: () => { aOuvrir = f.id; onglet('mails'); } }) : ''));
+}
+
+/** Une année seule cherche aussi les mails reçus cette année-là. */
+function requeteFichiers() {
+  const mots = filtre.recherche.trim().replace(/\b((?:19|20)\d\d)\b/g, (t, a, i, tout) =>
+    /(^|\s)$/.test(tout.slice(0, i)) && /^(\s|$)/.test(tout.slice(i + 4)) ? `(${a} OR (after:${a}/1/1 before:${+a + 1}/1/1))` : t);
+  const type = filtre.type ? '{' + EXT[filtre.type].split(' ').map(x => 'filename:' + x).join(' ') + '}' : '';
+  return ['has:attachment -in:drafts', type, mots].filter(Boolean).join(' ');
+}
+
+// Demande les noms de fichiers sans télécharger leur contenu.
+const CHAMPS = (function parts(n) {
+  return 'partId,mimeType,filename,headers,body(size,attachmentId)' + (n ? ',parts(' + parts(n - 1) + ')' : '');
+})(5);
+
+async function vueFichiers(haut) {
+  const recherche = el('input', { type: 'search', value: filtre.recherche, placeholder: 'Nom, expéditeur, année, mot dans le document…', 'aria-label': 'Chercher une pièce jointe' });
+  const types = el('div', { className: 'actions', role: 'group', 'aria-label': 'Type de fichier' });
+  const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
+  const liste = el('div', { className: 'liste' }), pied = el('p');
+  let tour = 0;
+  const chercher = async (pageToken = '') => {
+    const n = pageToken ? tour : ++tour;
+    types.replaceChildren(...NOMS.map(([cle, nom]) => el('button', { textContent: nom, 'aria-pressed': String(filtre.type === cle),
+      onclick: () => { filtre.type = cle; chercher(); } })));
+    if (!pageToken) liste.replaceChildren();
+    liste.hidden = !liste.children.length;
+    pied.replaceChildren(attendre('Recherche…'));
+    try {
+      const r = await gmail('messages?' + param({ q: requeteFichiers(), maxResults: 25, pageToken }));
+      const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' +
+        param({ format: 'full', fields: 'id,internalDate,labelIds,payload(' + CHAMPS + ')' }))));
+      if (n !== tour) return;
+      for (const m of mails) for (const p of parties(m.payload).filter(jointe)) {
+        const ext = extension(p.filename || ''), taille = p.body?.size || 0;
+        const image = EXT.image.split(' ').includes(ext);
+        if (filtre.type && !EXT[filtre.type].split(' ').includes(ext)) continue;
+        if (!filtre.logos && image && (taille < 15000 || (taille < 150000 && /^image\d*\./i.test(p.filename)))) continue;
+        const envoye = (m.labelIds || []).includes('SENT'), qui = personne(entete(m, envoye ? 'to' : 'from'));
+        liste.append(ligneFichier({ id: m.id, p }, [(envoye ? 'à ' : '') + (qui.nom || qui.adresse), entete(m, 'subject'), date(m.internalDate)].filter(Boolean).join(' · ')));
+      }
+      liste.hidden = !liste.children.length;
+      pied.replaceChildren(r.nextPageToken ? el('button', { textContent: 'Voir plus', onclick: () => chercher(r.nextPageToken) })
+        : liste.children.length ? '' : 'Aucune pièce jointe trouvée. Gmail cherche des mots entiers, pas des morceaux de mots.');
+    } catch (e) {
+      erreur(e);
+      if (n === tour) pied.replaceChildren(el('button', { textContent: 'Réessayer', onclick: () => chercher(pageToken) }));
+    }
+  };
+  let attente2;
+  recherche.oninput = () => { clearTimeout(attente2); attente2 = setTimeout(() => { filtre.recherche = recherche.value; chercher(); }, 500); };
+  haut.replaceChildren(el('div', { className: 'filtres' }, recherche, types,
+    el('label', { className: 'petit' }, logos, ' Afficher aussi les logos et images de signature')), liste, pied);
+  await chercher();
+}
+
+// ---------- Newsletters ----------
+let enAttente = {}, envoi = Promise.resolve(), compte;
+// Plusieurs clics rapprochés font un seul enregistrement.
+function choisir(adresse, choix) {
+  enAttente[adresse] = choix;
+  clearTimeout(compte);
+  compte = setTimeout(enregistrer, 1500);
+}
+function enregistrer() {
+  clearTimeout(compte);
+  envoi = envoi.then(async () => {
+    const lot = enAttente;
+    if (!Object.keys(lot).length) return;
+    enAttente = {};
+    try { await enregistrerChoix(lot); dire('Choix enregistrés.'); } catch (e) {
+      enAttente = { ...lot, ...enAttente };
+      erreur(e);
+      if (!(e instanceof Expiree)) dire('Choix non enregistrés : ' + e.message);
+    }
+  });
+  return envoi;
+}
+addEventListener('beforeunload', e => { if (Object.keys(enAttente).length) { enregistrer(); e.preventDefault(); } });
+
+async function vueNewsletters(haut) {
+  await enregistrer();
+  const { reglages: r } = await lireReglages();
+  const connues = Object.fromEntries((r.decider || []).map(x => [x.adresse, x]));
+  const groupe = c => Object.entries(r.newsletters).filter(([, p]) => p.choix === c).map(([a, p]) => ({ adresse: a, ...connues[a], demande: p.date }));
+  const decider = (r.decider || []).filter(x => !r.newsletters[x.adresse]);
+  const ligne = (x, boutons) => {
+    const actions = el('div', { className: 'actions' });
+    const petit = el('div', { className: 'petit', textContent: [x.nom ? x.adresse : '', x.mails ? nb(x.mails, 'mail') : '',
+      x.date ? 'dernier le ' + date(x.date * 1000) : '', x.demande ? 'choix du ' + x.demande.split('-').reverse().join('/') : ''].filter(Boolean).join(' · ') });
+    const types = { garder: ['Garder', '', 'gardee', 'Gardée'], quitter: ['Se désabonner', 'fort', 'a_quitter', 'Désabonnement au prochain ménage'],
+      revoir: ['Changer d’avis', 'discret', '', 'Remise à décider'] };
+    const proposer = () => actions.replaceChildren(...boutons.map(b => el('button', { textContent: types[b][0], className: types[b][1], onclick: () => {
+      choisir(x.adresse, types[b][2]);
+      actions.replaceChildren(el('span', { className: 'petit', textContent: types[b][3] }));
+    } })));
+    proposer();
+    return el('div', { className: 'ligne' }, el('div', {}, el('strong', { textContent: x.nom || x.adresse }), petit), actions);
+  };
+  const pli = (nom, liste, boutons) => liste.length ? el('details', {}, el('summary', { textContent: nom + ' (' + liste.length + ')' }),
+    el('div', { className: 'liste' }, ...liste.map(x => ligne(x, boutons)))) : '';
+  haut.replaceChildren(el('h2', { textContent: 'À décider (' + decider.length + ')' }),
+    decider.length ? el('div', { className: 'liste' }, ...decider.map(x => ligne(x, ['garder', 'quitter'])))
+      : el('p', { textContent: r.rapport ? 'Rien à décider.' : 'La liste apparaîtra après le premier ménage.' }),
+    el('p', { className: 'petit', textContent: 'Les désabonnements sont faits au prochain ménage : la page ne peut pas les envoyer elle-même.' }),
+    r.sansUnClic ? el('p', { className: 'petit', textContent: nb(r.sansUnClic, 'expéditeur') + ' sans désabonnement en un clic : laissés de côté.' }) : '',
+    pli('Désabonnement au prochain ménage', groupe('a_quitter'), ['revoir']), pli('Gardées', groupe('gardee'), ['revoir']),
+    pli('Désabonnées', groupe('refusee'), ['revoir']), pli('Désabonnement impossible', groupe('echec'), ['garder', 'quitter']));
+}
+
+// ---------- Ménage ----------
+async function vueMenage(haut) {
+  await enregistrer();
+  const r = (await lireReglages()).reglages.rapport;
+  const li = texte => el('li', { textContent: texte });
+  haut.replaceChildren(el('h2', { textContent: 'Chaque matin, automatiquement' }), el('ol', {},
+    li('Newsletters refusées : désabonnement, mails à la corbeille.'), li('Expéditeurs silencieux depuis un an : vers Anciens.'),
+    li('Boîte de réception : classée par domaine, ou par expéditeur pour Gmail, Yahoo, Orange…'), li('Domaines sans aucun mail : retirés.')),
+    el('p', {}, el('a', { className: 'bouton', href: LIEN_MENAGE, target: '_blank', rel: 'noreferrer', textContent: 'Lancer maintenant sur GitHub' })),
+    el('p', { className: 'petit', textContent: 'Sur GitHub, cliquez sur « Run workflow ».' }),
+    el('h2', { textContent: r ? 'Dernier ménage, ' + date(r.date * 1000, true) : 'Aucun ménage pour l’instant' }),
+    r ? el('ul', {}, li(nb(r.newsletters, 'mail') + ' de newsletters à la corbeille'),
+      li(nb(r.archives, 'mail') + ' vers Anciens' + (r.expediteurs.length ? ' : ' + r.expediteurs.slice(0, 15).join(', ') +
+        (r.expediteurs.length > 15 ? ' et ' + (r.expediteurs.length - 15) + ' autres' : '') : '')),
+      li(nb(r.classes, 'mail') + ' classés'), li(r.vides.length ? 'Domaines vides retirés : ' + r.vides.join(', ') : 'Aucun domaine vide')) : '');
+}
+
+// ---------- Départ ----------
+if (top !== self) document.body.replaceChildren(); // jamais dans la page d'un autre site
+else {
+  const raison = retourConnexion();
+  if (jeton()) demarrer();
+  else if (CLIENT_ID && !raison && localStorage.getItem('adresse') && !sessionStorage.getItem('essai')) connecter(true);
+  else montrerConnexion(raison);
+}

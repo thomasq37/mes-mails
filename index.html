@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://gmail.googleapis.com; img-src data: blob:; frame-src blob:; object-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mes mails</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="connexion" hidden>
+  <h1>Mes mails</h1>
+  <p id="raison" role="status"></p>
+  <button class="fort" id="entrer">Se connecter avec Google</button>
+  <p class="petit">Vos mails vont directement de Gmail à ce navigateur. Rien n'est envoyé ailleurs.</p>
+</div>
+<div id="app" hidden>
+  <header>
+    <nav role="tablist">
+      <button role="tab" data-vue="mails">Mails</button>
+      <button role="tab" data-vue="fichiers">Pièces jointes</button>
+      <button role="tab" data-vue="newsletters">Newsletters</button>
+      <button role="tab" data-vue="menage">Ménage</button>
+    </nav>
+    <button id="actualiser">Actualiser</button>
+    <button id="quitter" class="discret">Se déconnecter</button>
+  </header>
+  <main id="contenu"></main>
+</div>
+<div id="message" role="status"></div>
+<script src="config.js"></script>
+<script src="gmail.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
