@@ -24,7 +24,7 @@ Actions. Les choix de newsletters passent par un mail de Gmail, sous le libellé
 
 L'onglet Ménage permet d'inscrire l'appareil. Sur iPhone, la page doit d'abord être ajoutée à
 l'écran d'accueil, avec « Ouvrir comme app web » activé. Les notifications sont envoyées,
-chiffrées, par un script Google privé qui trie la boîte chaque minute.
+chiffrées, par un script Google privé que Gmail prévient à chaque nouveau mail.
 
 ## Suggestions d'adresses
 
