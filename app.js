@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const zone = $('contenu');
 const VUES = { mails: vueMails, fichiers: vueFichiers, newsletters: vueNewsletters, menage: vueMenage };
 let vue = 'mails', domaines = null, dossier = null, aOuvrir = '', minuteur;
-let filtre = { recherche: '', type: '', logos: false };
+let filtre = { recherche: '', type: '', logos: false, dossier: '' };
 
 function el(balise, props, ...enfants) {
   const e = document.createElement(balise);
@@ -163,6 +163,7 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
       el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
+      d.id ? el('button', { textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
@@ -479,6 +480,16 @@ async function vueFichiers(haut) {
   const types = el('div', { className: 'actions', role: 'group', 'aria-label': 'Type de fichier' });
   const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
   const liste = el('div', { className: 'liste' }), pied = el('p');
+  // Les noms suffisent : inutile de relire les compteurs de chaque domaine.
+  const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id])
+    .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', ''), fixe: !l.name.startsWith('Domaines/') }))
+    .sort((a, b) => b.fixe - a.fixe || a.titre.localeCompare(b.titre));
+  if (!tous.some(d => d.id === filtre.dossier)) filtre.dossier = ''; // domaine retiré entre-temps
+  const option = d => el('option', { value: d.id, textContent: d.titre });
+  const domaine = el('select', { 'aria-label': 'Domaine', onchange: () => { filtre.dossier = domaine.value; chercher(); } },
+    el('option', { value: '', textContent: 'Tous les domaines' }), ...tous.filter(d => d.fixe).map(option),
+    el('optgroup', { label: 'Domaines et expéditeurs' }, ...tous.filter(d => !d.fixe).map(option)));
+  domaine.value = filtre.dossier;
   let tour = 0;
   const chercher = async (pageToken = '') => {
     const n = pageToken ? tour : ++tour;
@@ -488,7 +499,7 @@ async function vueFichiers(haut) {
     liste.hidden = !liste.children.length;
     pied.replaceChildren(attendre('Recherche…'));
     try {
-      const r = await gmail('messages?' + param({ q: requeteFichiers(), maxResults: 15, pageToken }));
+      const r = await gmail('messages?' + param({ q: requeteFichiers(), labelIds: filtre.dossier, maxResults: 15, pageToken }));
       const mails = await Promise.all((r.messages || []).map(m => lireStructure(m.id)));
       if (n !== tour) return;
       for (const m of mails) for (const p of parties(m.payload).filter(jointe)) {
@@ -501,7 +512,7 @@ async function vueFichiers(haut) {
       }
       liste.hidden = !liste.children.length;
       pied.replaceChildren(r.nextPageToken ? el('button', { textContent: 'Voir plus', onclick: () => chercher(r.nextPageToken) })
-        : liste.children.length ? '' : 'Aucune pièce jointe trouvée. Gmail cherche des mots entiers, pas des morceaux de mots.');
+        : liste.children.length ? '' : filtre.recherche.trim() ? 'Aucune pièce jointe trouvée. Gmail cherche des mots entiers, pas des morceaux de mots.' : 'Aucune pièce jointe ici.');
     } catch (e) {
       erreur(e);
       if (n === tour) pied.replaceChildren(el('button', { textContent: 'Réessayer', onclick: () => chercher(pageToken) }));
@@ -509,7 +520,7 @@ async function vueFichiers(haut) {
   };
   let attente2;
   recherche.oninput = () => { clearTimeout(attente2); attente2 = setTimeout(() => { filtre.recherche = recherche.value; chercher(); }, 800); };
-  haut.replaceChildren(el('div', { className: 'filtres' }, recherche, types,
+  haut.replaceChildren(el('div', { className: 'filtres' }, recherche, domaine, types,
     el('label', { className: 'petit' }, logos, ' Afficher aussi les logos et images de signature')), liste, pied);
   await chercher();
 }
