@@ -25,7 +25,7 @@ function garderContacts() {
   try { localStorage.setItem('contacts', JSON.stringify(contacts)); } catch (e) { /* plus de place : relu la prochaine fois */ }
 }
 
-/** Relève les destinataires des mails envoyés : 400 la première fois, puis les nouveaux. */
+/** Relève les destinataires des 400 derniers mails envoyés, en fond et sur quelques minutes. */
 function chargerContacts() {
   if (!contacts) {
     try { contacts = JSON.parse(localStorage.getItem('contacts')); } catch (e) { /* illisible */ }
@@ -33,13 +33,14 @@ function chargerContacts() {
   }
   if (lectureContacts || Date.now() - contacts.date < JOUR) return lectureContacts;
   lectureContacts = (async () => {
-    const r = await gmail('messages?' + param({ labelIds: 'SENT', maxResults: 400 }));
+    const r = await gmail('messages?' + param({ labelIds: 'SENT', maxResults: 400 }), null, null, true);
     const ids = (r.messages || []).map(m => m.id), nouveaux = ids.filter(id => !contacts.vus.includes(id));
-    for (let i = 0; i < nouveaux.length; i += 40) { // par petits lots, sans gêner le reste de la page
-      const mails = await Promise.all(nouveaux.slice(i, i + 40).map(id => gmail('messages/' + id + '?' +
-        param({ format: 'metadata', metadataHeaders: ['To', 'Cc', 'Bcc'] })).catch(e => { if (e.code === 404) return {}; throw e; })));
+    for (let i = 0; i < nouveaux.length; i += 20) { // reprend où il s'était arrêté si la page est fermée
+      const mails = await Promise.all(nouveaux.slice(i, i + 20).map(id => gmail('messages/' + id + '?' +
+        param({ format: 'metadata', metadataHeaders: ['To', 'Cc', 'Bcc'] }), null, null, true).catch(e => { if (e.code === 404) return {}; throw e; })));
       mails.forEach(m => m.payload && ['to', 'cc', 'bcc'].forEach(h => noterContacts(personnes(entete(m, h)))));
-      contacts.vus.push(...nouveaux.slice(i, i + 40));
+      contacts.vus.push(...nouveaux.slice(i, i + 20));
+      garderContacts();
     }
     contacts.vus = ids;
     contacts.date = Date.now();
@@ -57,8 +58,8 @@ function chercherContacts(mot, exclus) {
 
 /** Expéditeurs de toute la boîte qui correspondent au mot tapé. */
 async function chercherExpediteurs(mot) {
-  const r = await gmail('messages?' + param({ q: 'from:(' + mot.replace(/[^\p{L}\p{N}@._ -]/gu, ' ') + ') -category:promotions', maxResults: 15 }));
-  const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' + param({ format: 'metadata', metadataHeaders: 'From' }))));
+  const r = await gmail('messages?' + param({ q: 'from:(' + mot.replace(/[^\p{L}\p{N}@._ -]/gu, ' ') + ') -category:promotions', maxResults: 8 }));
+  const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
   noterContacts(mails.flatMap(m => personnes(entete(m, 'from'))).filter((x, i, t) => t.findIndex(y => y.adresse === x.adresse) === i)
     .filter(x => !contacts.gens[x.adresse]), 0);
   garderContacts();
@@ -114,7 +115,7 @@ function avecSuggestions(champ) {
     attente = setTimeout(async () => {
       cherches.add(mot);
       try { await chercherExpediteurs(mot); if (morceau().trim().startsWith(mot)) montrer(); } catch (e) { cherches.delete(mot); }
-    }, 400);
+    }, 600);
   });
   champ.addEventListener('keydown', e => {
     if (liste.hidden) return;

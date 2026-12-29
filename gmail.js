@@ -46,12 +46,43 @@ function oublierJeton() {
 }
 
 // ---------- Requêtes ----------
+// Gmail accorde 6 000 points par minute. On compte les nôtres pour ralentir avant la limite,
+// et le travail de fond en laisse toujours la moitié à ce que la personne demande.
+const FENETRE = 60000, PAUSE = 8000, MAX_POINTS = 5400, MAX_FOND = 2400;
+let depenses = [], reposJusque = 0;
+try { depenses = JSON.parse(sessionStorage.getItem('depenses')) || []; } catch (e) { /* repart de zéro */ }
+
+function cout(chemin) {
+  if (/^messages\/send/.test(chemin)) return 100;
+  if (/^messages\/batchModify/.test(chemin)) return 50;
+  if (/^messages\/[^/?]+\/attachments/.test(chemin)) return 20;
+  if (/^messages\/[^/?]+/.test(chemin)) return /format=(metadata|minimal)/.test(chemin) ? 20 : 60;
+  return /^labels\/./.test(chemin) ? 1 : 10;
+}
+
+async function reserver(points, fond) {
+  for (let prevenu = false; ;) {
+    const t = Date.now();
+    depenses = depenses.filter(([d]) => d > t - FENETRE);
+    const total = depenses.reduce((n, [, c]) => n + c, 0), max = fond ? MAX_FOND : MAX_POINTS;
+    if (t >= reposJusque && (total + points <= max || !depenses.length)) {
+      const tranche = t - t % 1000, derniere = depenses.at(-1); // une entrée par seconde suffit
+      if (derniere && derniere[0] === tranche + 999) derniere[1] += points; else depenses.push([tranche + 999, points]);
+      sessionStorage.setItem('depenses', JSON.stringify(depenses));
+      return;
+    }
+    if (!fond && !prevenu) { prevenu = true; dire('Beaucoup de demandes à Gmail : la suite arrive dans quelques instants.'); }
+    await pause(Math.min(1000, FENETRE / 60) + Math.random() * 100);
+  }
+}
+
 let actives = 0;
 const attente = [];
 const pause = ms => new Promise(ok => setTimeout(ok, ms));
 
-async function gmail(chemin, corps, methode) {
-  if (actives >= 12) await new Promise(ok => attente.push(ok));
+async function gmail(chemin, corps, methode, fond) {
+  await reserver(cout(chemin), fond);
+  if (actives >= 10) await new Promise(ok => attente.push(ok));
   actives++;
   try {
     for (let essai = 0; ; essai++) {
@@ -70,7 +101,12 @@ async function gmail(chemin, corps, methode) {
       const texte = await rep.text();
       // Un envoi n'est jamais retenté après une erreur du serveur : il a pu partir.
       const limite = rep.status === 429 || (rep.status >= 500 && chemin !== 'messages/send') || (rep.status === 403 && /rateLimit|quotaExceeded/i.test(texte));
-      if (limite && essai < 5) { await pause(500 * 2 ** essai + Math.random() * 300); continue; }
+      if (limite && essai < 5) {
+        // Tout le monde attend : insister ferait durer le blocage.
+        reposJusque = Math.max(reposJusque, Date.now() + (rep.status >= 500 ? PAUSE / 8 : PAUSE) * (essai + 1));
+        await reserver(cout(chemin), fond);
+        continue;
+      }
       if (/accessNotConfigured|SERVICE_DISABLED/.test(texte)) throw new Error('L’API Gmail n’est pas activée dans votre projet Google Cloud.');
       const err = new Error(limite ? 'Gmail limite les demandes, réessayez dans une minute.' : 'Gmail a répondu ' + rep.status + '.');
       err.code = rep.status;
@@ -99,6 +135,20 @@ async function identifiants(q, labelIds) {
 async function modifier(ids, addLabelIds, removeLabelIds) {
   for (let i = 0; i < ids.length; i += 1000)
     await gmail('messages/batchModify', { ids: ids.slice(i, i + 1000), addLabelIds, removeLabelIds });
+  ids.forEach(id => { // les en-têtes déjà lus restent justes
+    const m = entetesLus.get(id)?.m;
+    if (m) m.labelIds = [...new Set([...(m.labelIds || []).filter(l => !removeLabelIds.includes(l)), ...addLabelIds])];
+  });
+}
+
+/** En-têtes d'un mail pour les listes, gardés cinq minutes. */
+const entetesLus = new Map();
+async function lireEntetes(id) {
+  const lu = entetesLus.get(id);
+  if (lu && Date.now() - lu.t < 300000) return lu.m;
+  const m = await gmail('messages/' + id + '?' + param({ format: 'metadata', metadataHeaders: ['From', 'To', 'Subject'] }));
+  entetesLus.set(id, { m, t: Date.now() });
+  return m;
 }
 
 const libelles = async () => (await gmail('labels')).labels || [];

@@ -28,5 +28,5 @@ chiffrées, par un script Google privé qui trie la boîte chaque minute.
 
 ## Suggestions d'adresses
 
-Elles viennent des 400 derniers mails envoyés et des expéditeurs trouvés dans Gmail. La liste est
+Elles viennent des 400 derniers mails envoyés (lus peu à peu, en fond) et des expéditeurs trouvés dans Gmail. La liste est
 gardée dans le navigateur (`localStorage`) et effacée à la déconnexion.

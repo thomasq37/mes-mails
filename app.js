@@ -42,7 +42,7 @@ $('quitter').onclick = () => {
   localStorage.removeItem('contacts');
   location.reload();
 };
-$('actualiser').onclick = () => { domaines = null; onglet(vue); };
+$('actualiser').onclick = () => { domaines = null; entetesLus.clear(); onglet(vue); };
 
 /** Mail touché dans une notification : gardé le temps d'une éventuelle connexion. */
 function ouvrirDepuisNotification(id) {
@@ -150,8 +150,7 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
   lecture.replaceChildren(attendre());
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
-    const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' +
-      param({ format: 'metadata', metadataHeaders: ['From', 'To', 'Subject'] }))));
+    const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
     if (tour !== lecture.tour) return; // un autre dossier a été ouvert entre-temps
     const revenir = () => ouvrirListe(colonnes, d, jetons);
     const lignes = mails.map(m => {
@@ -469,6 +468,12 @@ const CHAMPS = (function parts(n) {
   return 'partId,mimeType,filename,headers,body(size,attachmentId)' + (n ? ',parts(' + parts(n - 1) + ')' : '');
 })(5);
 
+const structures = new Map(); // la liste des fichiers d'un mail ne change jamais
+async function lireStructure(id) {
+  if (!structures.has(id)) structures.set(id, await gmail('messages/' + id + '?' + param({ format: 'full', fields: 'id,internalDate,labelIds,payload(' + CHAMPS + ')' })));
+  return structures.get(id);
+}
+
 async function vueFichiers(haut) {
   const recherche = el('input', { type: 'search', value: filtre.recherche, placeholder: 'Nom, expéditeur, année, mot dans le document…', 'aria-label': 'Chercher une pièce jointe' });
   const types = el('div', { className: 'actions', role: 'group', 'aria-label': 'Type de fichier' });
@@ -483,9 +488,8 @@ async function vueFichiers(haut) {
     liste.hidden = !liste.children.length;
     pied.replaceChildren(attendre('Recherche…'));
     try {
-      const r = await gmail('messages?' + param({ q: requeteFichiers(), maxResults: 25, pageToken }));
-      const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' +
-        param({ format: 'full', fields: 'id,internalDate,labelIds,payload(' + CHAMPS + ')' }))));
+      const r = await gmail('messages?' + param({ q: requeteFichiers(), maxResults: 15, pageToken }));
+      const mails = await Promise.all((r.messages || []).map(m => lireStructure(m.id)));
       if (n !== tour) return;
       for (const m of mails) for (const p of parties(m.payload).filter(jointe)) {
         const ext = extension(p.filename || ''), taille = p.body?.size || 0;
@@ -504,7 +508,7 @@ async function vueFichiers(haut) {
     }
   };
   let attente2;
-  recherche.oninput = () => { clearTimeout(attente2); attente2 = setTimeout(() => { filtre.recherche = recherche.value; chercher(); }, 500); };
+  recherche.oninput = () => { clearTimeout(attente2); attente2 = setTimeout(() => { filtre.recherche = recherche.value; chercher(); }, 800); };
   haut.replaceChildren(el('div', { className: 'filtres' }, recherche, types,
     el('label', { className: 'petit' }, logos, ' Afficher aussi les logos et images de signature')), liste, pied);
   await chercher();
