@@ -67,7 +67,8 @@ async function gmail(chemin, corps, methode) {
       if (rep.ok) return rep.status === 204 ? {} : JSON.parse(await rep.text() || '{}');
       if (rep.status === 401) { oublierJeton(); throw new Expiree('Session expirée.'); }
       const texte = await rep.text();
-      const limite = rep.status === 429 || rep.status >= 500 || (rep.status === 403 && /rateLimit|quotaExceeded/i.test(texte));
+      // Un envoi n'est jamais retenté après une erreur du serveur : il a pu partir.
+      const limite = rep.status === 429 || (rep.status >= 500 && chemin !== 'messages/send') || (rep.status === 403 && /rateLimit|quotaExceeded/i.test(texte));
       if (limite && essai < 5) { await pause(500 * 2 ** essai + Math.random() * 300); continue; }
       if (/accessNotConfigured|SERVICE_DISABLED/.test(texte)) throw new Error('L’API Gmail n’est pas activée dans votre projet Google Cloud.');
       const err = new Error(limite ? 'Gmail limite les demandes, réessayez dans une minute.' : 'Gmail a répondu ' + rep.status + '.');
@@ -131,6 +132,54 @@ const jointe = p => !!p.filename || /^\s*attachment/i.test(entete(p, 'content-di
 async function donnees(id, p) {
   return p.body?.data || (p.body?.attachmentId
     ? (await gmail('messages/' + id + '/attachments/' + p.body.attachmentId)).data || '' : '');
+}
+
+// ---------- Réponses ----------
+const listeAdresses = texte => texte.replace(/"(?:\\.|[^"\\])*"/g, '').split(/[,;]/)
+  .map(x => (/<([^<>]+)>/.exec(x) || [0, x])[1].trim().toLowerCase()).filter(Boolean);
+const adresseValide = a => /^[^\s@<>"(),:;]+@[^\s@<>"(),:;]+\.[^\s@<>"(),:;]+$/.test(a);
+
+function estMoi(adresse) {
+  const n = a => a.toLowerCase().replace(/^([^@+]*)(?:\+[^@]*)?@(?:gmail|googlemail)\.com$/, (t, l) => l.replace(/\./g, '') + '@gmail.com');
+  return n(adresse) === n(localStorage.getItem('adresse') || '');
+}
+
+/** À qui répondre. Pour un mail qu'on a envoyé, on réécrit aux mêmes personnes. */
+function destinataires(m, tous) {
+  const lire = h => listeAdresses(entete(m, h)), de = personne(entete(m, 'from')).adresse;
+  const a = estMoi(de) ? lire('to') : lire('reply-to').length ? lire('reply-to') : [de];
+  const cc = !tous ? [] : [...(estMoi(de) ? [] : lire('to')), ...lire('cc')].filter(x => !estMoi(x) && !a.includes(x));
+  return { a: [...new Set(a)], cc: [...new Set(cc)] };
+}
+
+// Texte non ASCII dans un en-tête, par morceaux courts (RFC 2047).
+const enteteCode = texte => /^[\x20-\x7e]*$/.test(texte) ? texte
+  : Array.from(texte).reduce((r, c) => { r.at(-1).length < 14 ? r[r.length - 1] += c : r.push(c); return r; }, [''])
+    .map(x => '=?utf-8?B?' + base64(x) + '?=').join('\r\n ');
+
+let monNom;
+async function nomExpediteur() {
+  if (monNom === undefined) {
+    try {
+      monNom = ((await gmail('settings/sendAs')).sendAs || []).find(x => x.isPrimary)?.displayName || '';
+    } catch (e) { if (e instanceof Expiree) throw e; monNom = ''; }
+  }
+  return monNom;
+}
+
+async function envoyerReponse(m, { a, cc, texte }) {
+  const propre = t => t.replace(/[\r\n]+\s*/g, ' ').trim();
+  const objet = propre(entete(m, 'subject')), ref = propre(entete(m, 'message-id'));
+  const moi = localStorage.getItem('adresse'), nom = propre(await nomExpediteur());
+  const mail = [
+    'From: ' + (nom ? (/^[\w ]+$/.test(nom) || /[^\x20-\x7e]/.test(nom) ? enteteCode(nom) : '"' + nom.replace(/(["\\])/g, '\\$1') + '"') + ' <' + moi + '>' : moi),
+    'To: ' + a.join(',\r\n '), ...(cc.length ? ['Cc: ' + cc.join(',\r\n ')] : []),
+    'Subject: ' + enteteCode(/^re\s*:/i.test(objet) ? objet : 'Re: ' + objet),
+    ...(ref ? ['In-Reply-To: ' + ref, 'References: ' + (entete(m, 'references').split(/\s+/).filter(Boolean).slice(-10).join('\r\n ') + '\r\n ' + ref).trim()] : []),
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    base64(texte.replace(/\r?\n/g, '\r\n')).replace(/.{76}/g, '$&\r\n')].join('\r\n');
+  return gmail('messages/send', { threadId: m.threadId,
+    raw: btoa(mail).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
 }
 
 // ---------- Réglages partagés avec le ménage ----------

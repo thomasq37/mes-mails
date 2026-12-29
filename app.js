@@ -74,18 +74,20 @@ async function onglet(v) {
 document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => onglet(b.dataset.vue));
 
 // ---------- Mails ----------
+const FIXES = { INBOX: 'Boîte de réception', SENT: 'Envoyés' };
+
 async function lireDomaines(progres) {
   const tous = await libelles();
-  const voulus = tous.filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || l.id === 'INBOX');
+  const voulus = tous.filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id]);
   let faits = 0;
   const details = await Promise.all(voulus.map(async l => {
     let d = {};
     try { d = await gmail('labels/' + l.id); } catch (e) { if (e.code !== 404) throw e; }
     progres(++faits, voulus.length);
-    return { id: l.id, nom: l.name.replace('Domaines/', ''), titre: l.id === 'INBOX' ? 'Boîte de réception' : l.name.replace('Domaines/', ''),
-      domaine: l.name.startsWith('Domaines/'), nonLus: d.messagesUnread || 0, total: d.messagesTotal || 0 };
+    return { id: l.id, nom: l.name.replace('Domaines/', ''), titre: FIXES[l.id] || l.name.replace('Domaines/', ''),
+      domaine: l.name.startsWith('Domaines/'), nonLus: l.id === 'SENT' ? 0 : d.messagesUnread || 0, total: d.messagesTotal || 0 };
   }));
-  domaines = { fixes: details.filter(d => !d.domaine).sort((a, b) => (b.id === 'INBOX') - (a.id === 'INBOX')),
+  domaines = { fixes: details.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || a.id.localeCompare(b.id)),
     liste: details.filter(d => d.domaine && d.total) };
 }
 
@@ -147,13 +149,13 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
     const mails = await Promise.all((r.messages || []).map(m => gmail('messages/' + m.id + '?' +
-      param({ format: 'metadata', metadataHeaders: ['From', 'Subject'] }))));
+      param({ format: 'metadata', metadataHeaders: ['From', 'To', 'Subject'] }))));
     if (tour !== lecture.tour) return; // un autre dossier a été ouvert entre-temps
     const revenir = () => ouvrirListe(colonnes, d, jetons);
     const lignes = mails.map(m => {
-      const de = personne(entete(m, 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
+      const envoye = (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
       return el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
-        el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (de.nom || de.adresse) }),
+        el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué') }),
         el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
     });
@@ -184,7 +186,7 @@ function boutonToutLu(colonnes, d, revenir) {
       majBulle();
       d.nonLus = 0;
       // Un même mail peut aussi compter dans la boîte de réception ou Anciens.
-      await Promise.all((domaines?.fixes || []).filter(f => f !== d).map(async f => {
+      await Promise.all((domaines?.fixes || []).filter(f => f !== d && f.id !== 'SENT').map(async f => {
         f.nonLus = (await gmail('labels/' + f.id)).messagesUnread || 0;
       }));
       dire(nb(ids.length, 'mail') + (ids.length > 1 ? ' marqués comme lus.' : ' marqué comme lu.'));
@@ -231,6 +233,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   const tout = parties(m.payload), corps = tout.filter(p => !jointe(p));
   const p = corps.find(x => x.mimeType === 'text/html') || corps.find(x => x.mimeType === 'text/plain');
   let page = p ? decoderTexte(await donnees(id, p), /charset="?([^";\s]+)/i.exec(entete(p, 'content-type'))?.[1] || '') : '';
+  const brut = page;
   if (!p) page = '(mail sans texte)';
   else if (p.mimeType === 'text/plain') page = '<pre style="white-space:pre-wrap;font:inherit">' + echapper(page) + '</pre>';
   else for (const i of tout) { // images placées dans le texte du mail
@@ -253,7 +256,9 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
     [...domaines.fixes, ...domaines.liste].filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
     dessinerDossiers(colonnes);
   };
-  const fichiers = tout.filter(jointe);
+  const fichiers = tout.filter(jointe), zoneReponse = el('div');
+  const original = p?.mimeType === 'text/plain' ? brut : texteHtml(brut);
+  const repondre = tous => { ouvrirReponse(zoneReponse, m, tous, original); };
   lecture.replaceChildren(el('div', { className: 'barre' },
     el('button', { textContent: retour, onclick: revenir }),
     el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
@@ -262,17 +267,73 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
       compter(1);
       revenir();
     }) }),
-    ref ? el('a', { href: lien, target: '_blank', rel: 'noreferrer', textContent: 'Répondre dans Gmail' }) : ''),
+    ref ? el('a', { href: lien, target: '_blank', rel: 'noreferrer', textContent: 'Ouvrir dans Gmail' }) : ''),
     el('h1', { textContent: entete(m, 'subject') || '(aucun objet)' }),
     el('p', { className: 'petit', textContent: 'De ' + (de.nom ? de.nom + ' <' + de.adresse + '>' : de.adresse) + ' · ' + date(m.internalDate, true) + ' · à ' + entete(m, 'to') }),
     fichiers.length ? el('div', { className: 'liste' }, ...fichiers.map(f => ligneFichier({ id, p: f }))) : '',
-    cadre, el('p', { className: 'petit', textContent: 'Les images distantes sont bloquées : elles servent souvent à savoir si vous avez lu le mail.' }));
+    el('div', { className: 'actions reponse' }, el('button', { className: 'fort', textContent: 'Répondre', onclick: () => repondre(false) }),
+      destinataires(m, true).cc.length ? el('button', { textContent: 'Répondre à tous', onclick: () => repondre(true) }) : ''),
+    zoneReponse, cadre, el('p', { className: 'petit', textContent: 'Les images distantes sont bloquées : elles servent souvent à savoir si vous avez lu le mail.' }));
   lecture.scrollTop = 0;
+  if (sessionStorage.getItem('reponse ' + id)) repondre(false); // texte commencé avant une reconnexion
   if ((m.labelIds || []).includes('UNREAD')) {
     await modifier([id], [], ['UNREAD']);
     majBulle();
     compter(-1);
   }
+}
+
+/** Texte lisible d'un mail en HTML, sans rien charger ni exécuter. */
+function texteHtml(html) {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  d.querySelectorAll('style,script,title').forEach(x => x.remove());
+  d.querySelectorAll('br').forEach(x => x.replaceWith('\n'));
+  d.querySelectorAll('p,div,tr,li,h1,h2,h3,blockquote').forEach(x => x.append('\n'));
+  return d.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function ouvrirReponse(place, m, tous, original) {
+  const cle = 'reponse ' + m.id, { a, cc } = destinataires(m, tous), de = personne(entete(m, 'from'));
+  const ancien = place.querySelector('textarea')?.value ?? sessionStorage.getItem(cle) ?? '';
+  const pour = el('input', { value: a.join(', '), 'aria-label': 'Destinataires', autocapitalize: 'off', spellcheck: false });
+  const copie = el('input', { value: cc.join(', '), 'aria-label': 'Copie', autocapitalize: 'off', spellcheck: false });
+  const texte = el('textarea', { rows: 8, value: ancien, placeholder: 'Votre réponse', 'aria-label': 'Votre réponse',
+    oninput: () => texte.value ? sessionStorage.setItem(cle, texte.value) : sessionStorage.removeItem(cle) });
+  const citer = el('input', { type: 'checkbox', checked: true });
+  const annuler = el('button', { textContent: 'Fermer', onclick: () => {
+    if (texte.value.trim() && !confirm('Abandonner cette réponse ?')) return;
+    sessionStorage.removeItem(cle);
+    place.replaceChildren();
+  } });
+  const envoyer = el('button', { className: 'fort', textContent: 'Envoyer', onclick: async () => {
+    const vers = listeAdresses(pour.value), enCopie = listeAdresses(copie.value);
+    const faux = [...vers, ...enCopie].find(x => !adresseValide(x));
+    if (faux) return dire('Adresse incorrecte : ' + faux);
+    if (!vers.length) return dire('Ajoutez un destinataire.');
+    if (!texte.value.trim()) return dire('Votre réponse est vide.');
+    const champs = [envoyer, annuler, texte, pour, copie, citer];
+    champs.forEach(x => x.disabled = true);
+    envoyer.textContent = 'Envoi…';
+    try {
+      const citation = citer.checked && original ? '\n\nLe ' + date(m.internalDate, true) + ', ' + (de.nom || de.adresse) + ' a écrit :\n' +
+        original.slice(0, 50000).split('\n').map(l => '> ' + l.trimEnd()).join('\n') : '';
+      await envoyerReponse(m, { a: vers, cc: enCopie, texte: texte.value.trimEnd() + citation });
+      sessionStorage.removeItem(cle);
+      place.replaceChildren(el('p', { className: 'petit', textContent: 'Réponse envoyée à ' + [...vers, ...enCopie].join(', ') + '.' }));
+      dire('Réponse envoyée.');
+      const env = domaines?.fixes.find(d => d.id === 'SENT');
+      if (env) env.total++;
+    } catch (e) {
+      if (e instanceof Expiree) sessionStorage.setItem('mail', m.id); // y revenir après la reconnexion
+      erreur(e);
+      if (!(e instanceof Expiree) && (!e.code || e.code >= 500)) dire('Envoi incertain : regardez dans Envoyés avant de recommencer.');
+      champs.forEach(x => x.disabled = false);
+      envoyer.textContent = 'Envoyer';
+    }
+  } });
+  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', pour), el('label', {}, 'Copie', copie), texte,
+    el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine'), el('div', { className: 'actions' }, envoyer, annuler)));
+  texte.focus();
 }
 
 // ---------- Pièces jointes ----------
