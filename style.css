@@ -83,6 +83,11 @@ dialog { border:1px solid var(--trait); border-radius:12px; padding:14px; backgr
 dialog img { display:block; max-width:100%; max-height:78vh; margin:12px auto 0; }
 dialog::backdrop { background:rgb(0 0 0 / .6); }
 .reponse { margin:12px 0; }
+.avec-liste { position:relative; min-width:0; }
+.suggestions { position:absolute; z-index:2; top:calc(100% + 4px); left:0; right:0; max-height:300px; overflow-y:auto;
+  background:var(--carte); border:1px solid var(--trait); border-radius:8px; box-shadow:0 8px 24px rgb(0 0 0 / .16); }
+.suggestions [role=option] { display:grid; padding:9px 12px; cursor:pointer; overflow-wrap:anywhere; }
+.suggestions [role=option]:hover, .suggestions [aria-selected=true] { background:var(--leger); }
 .ecrire-bouton { width:100%; margin-bottom:10px; }
 .ecrire { display:grid; gap:10px; margin:0 0 16px; padding:14px; border:1px solid var(--trait); border-radius:10px; background:var(--carte); }
 .ecrire label:not(.case) { display:grid; grid-template-columns:52px 1fr; align-items:center; gap:8px; }

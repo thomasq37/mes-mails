@@ -39,6 +39,7 @@ $('entrer').onclick = () => connecter(false);
 $('quitter').onclick = () => {
   sessionStorage.clear();
   localStorage.removeItem('adresse');
+  localStorage.removeItem('contacts');
   location.reload();
 };
 $('actualiser').onclick = () => { domaines = null; onglet(vue); };
@@ -372,6 +373,8 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
     try {
       await envoyerMail({ m, a: vers, cc: enCopie, objet: sujet.value, fichiers,
         texte: texte.value.trimEnd() + (citation && citer.checked ? citation : '') });
+      noterContacts([...vers, ...enCopie].filter(x => !estMoi(x)).map(x => ({ nom: '', adresse: x })));
+      garderContacts();
       fermer();
       place.replaceChildren(el('p', { className: 'petit', textContent: (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie].join(', ') + '.' }));
       dire(m ? 'Réponse envoyée.' : 'Mail envoyé.');
@@ -385,7 +388,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
       envoyer.textContent = 'Envoyer';
     }
   } });
-  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', pour), el('label', {}, 'Copie', copie), el('label', {}, 'Objet', sujet), texte, joints,
+  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', avecSuggestions(pour)), el('label', {}, 'Copie', avecSuggestions(copie)), el('label', {}, 'Objet', sujet), texte, joints,
     citation ? el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine') : '',
     el('div', { className: 'actions' }, envoyer, el('button', { textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
   if (garde.fichiers?.length && !fichiers.length) dire('Ajoutez de nouveau vos fichiers : ' + garde.fichiers.join(', '));
