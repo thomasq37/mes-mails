@@ -2,6 +2,7 @@
 // Connexion à Google et accès à l'API Gmail, sans aucun intermédiaire.
 const PORTEE = 'https://www.googleapis.com/auth/gmail.modify';
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+const API_ENVOI = 'https://gmail.googleapis.com/upload/gmail/v1/users/me/';
 const REGLAGES = 'Reglages Mes mails';
 
 class Expiree extends Error {}
@@ -58,9 +59,9 @@ async function gmail(chemin, corps, methode) {
       if (!j) throw new Expiree('Session expirée.');
       let rep;
       try {
-        rep = await fetch(API + chemin, { method: methode || (corps ? 'POST' : 'GET'),
-          headers: { Authorization: 'Bearer ' + j, ...(corps ? { 'Content-Type': 'application/json' } : {}) },
-          body: corps ? JSON.stringify(corps) : undefined });
+        rep = await fetch(corps instanceof Blob ? API_ENVOI + chemin + '?uploadType=multipart' : API + chemin, { method: methode || (corps ? 'POST' : 'GET'),
+          headers: { Authorization: 'Bearer ' + j, ...(corps ? { 'Content-Type': corps.type || 'application/json' } : {}) },
+          body: corps instanceof Blob ? corps : corps ? JSON.stringify(corps) : undefined });
       } catch (e) {
         throw new Error('Pas de connexion à Gmail. Vérifiez Internet et réessayez.');
       }
@@ -167,19 +168,45 @@ async function nomExpediteur() {
   return monNom;
 }
 
-async function envoyerReponse(m, { a, cc, texte }) {
+const lireBase64 = fichier => new Promise((ok, non) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1));
+  r.onerror = () => non(new Error('Impossible de lire ' + fichier.name + ', ajoutez-le de nouveau.'));
+  r.readAsDataURL(fichier);
+});
+const lignes76 = t => t.replace(/.{76}/g, '$&\r\n');
+
+/** Envoie un mail ; m est le mail auquel on répond, s'il y en a un. */
+async function envoyerMail({ m, a, cc, objet, texte, fichiers }) {
   const propre = t => t.replace(/[\r\n]+\s*/g, ' ').trim();
-  const objet = propre(entete(m, 'subject')), ref = propre(entete(m, 'message-id'));
+  const ref = m ? propre(entete(m, 'message-id')) : '';
   const moi = localStorage.getItem('adresse'), nom = propre(await nomExpediteur());
-  const mail = [
+  const limite = 'limite-' + crypto.randomUUID();
+  const entetes = [
     'From: ' + (nom ? (/^[\w ]+$/.test(nom) || /[^\x20-\x7e]/.test(nom) ? enteteCode(nom) : '"' + nom.replace(/(["\\])/g, '\\$1') + '"') + ' <' + moi + '>' : moi),
     'To: ' + a.join(',\r\n '), ...(cc.length ? ['Cc: ' + cc.join(',\r\n ')] : []),
-    'Subject: ' + enteteCode(/^re\s*:/i.test(objet) ? objet : 'Re: ' + objet),
+    'Subject: ' + enteteCode(propre(objet)),
     ...(ref ? ['In-Reply-To: ' + ref, 'References: ' + (entete(m, 'references').split(/\s+/).filter(Boolean).slice(-10).join('\r\n ') + '\r\n ' + ref).trim()] : []),
-    'MIME-Version: 1.0', 'Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
-    base64(texte.replace(/\r?\n/g, '\r\n')).replace(/.{76}/g, '$&\r\n')].join('\r\n');
-  return gmail('messages/send', { threadId: m.threadId,
-    raw: btoa(mail).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
+    'MIME-Version: 1.0'];
+  const corps = ['Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    lignes76(base64(texte.replace(/\r?\n/g, '\r\n')))].join('\r\n');
+  const mail = [entetes.join('\r\n') + '\r\n'];
+  if (!fichiers.length) mail.push(corps);
+  else {
+    mail.push('Content-Type: multipart/mixed; boundary="' + limite + '"\r\n\r\n--' + limite + '\r\n' + corps);
+    for (const f of fichiers) {
+      const type = /^[\w.+-]+\/[\w.+-]+$/.test(f.type) && !/^(message|multipart)\//.test(f.type) ? f.type : 'application/octet-stream';
+      const code = encodeURIComponent(propre(f.name)).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+      mail.push('\r\n--' + limite + '\r\nContent-Type: ' + type + '\r\nContent-Transfer-Encoding: base64\r\n' +
+        "Content-Disposition: attachment;\r\n filename*=UTF-8''" + code + '\r\n\r\n', lignes76(await lireBase64(f)));
+    }
+    mail.push('\r\n--' + limite + '--\r\n');
+  }
+  // Envoi en deux parties (réglages, puis mail) : le seul qui accepte de gros fichiers.
+  const envoi = 'envoi-' + crypto.randomUUID();
+  return gmail('messages/send', new Blob(['--' + envoi + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
+    JSON.stringify(m ? { threadId: m.threadId } : {}), '\r\n--' + envoi + '\r\nContent-Type: message/rfc822\r\n\r\n',
+    ...mail, '\r\n--' + envoi + '--'], { type: 'multipart/related; boundary=' + envoi }));
 }
 
 // ---------- Réglages partagés avec le ménage ----------

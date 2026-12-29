@@ -96,7 +96,8 @@ async function vueMails(colonnes) {
   colonnes.replaceChildren(cote, lecture);
   const notifie = sessionStorage.getItem('mail');
   sessionStorage.removeItem('mail');
-  if (notifie) {
+  if (notifie === 'nouveau') nouveauMail(colonnes);
+  else if (notifie) {
     colonnes.classList.add('ouvert');
     domaines = null; // le nouveau mail change les compteurs
     ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux domaines').catch(e => {
@@ -135,7 +136,7 @@ function dessinerDossiers(colonnes) {
     if (e.key === 'Enter' && q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q });
   };
   dessiner();
-  cote.replaceChildren(recherche, el('p', { className: 'petit', textContent: 'Entrée pour chercher dans tous les mails.' }),
+  cote.replaceChildren(el('button', { className: 'fort ecrire-bouton', textContent: 'Nouveau mail', onclick: () => nouveauMail(colonnes) }), recherche, el('p', { className: 'petit', textContent: 'Entrée pour chercher dans tous les mails.' }),
     ...domaines.fixes.map(bouton), liste);
   cote.scrollTop = haut;
 }
@@ -292,48 +293,104 @@ function texteHtml(html) {
   return d.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+const MAX_FICHIERS = 18e6; // 25 Mo une fois encodés, la limite de Gmail
+const brouillon = cle => { try { return JSON.parse(sessionStorage.getItem(cle)) || {}; } catch (e) { return {}; } };
+
 function ouvrirReponse(place, m, tous, original) {
-  const cle = 'reponse ' + m.id, { a, cc } = destinataires(m, tous), de = personne(entete(m, 'from'));
-  const ancien = place.querySelector('textarea')?.value ?? sessionStorage.getItem(cle) ?? '';
-  const pour = el('input', { value: a.join(', '), 'aria-label': 'Destinataires', autocapitalize: 'off', spellcheck: false });
-  const copie = el('input', { value: cc.join(', '), 'aria-label': 'Copie', autocapitalize: 'off', spellcheck: false });
-  const texte = el('textarea', { rows: 8, value: ancien, placeholder: 'Votre réponse', 'aria-label': 'Votre réponse',
-    oninput: () => texte.value ? sessionStorage.setItem(cle, texte.value) : sessionStorage.removeItem(cle) });
+  const { a, cc } = destinataires(m, tous), objet = entete(m, 'subject').trim(), de = personne(entete(m, 'from'));
+  formulaire(place, { cle: 'reponse ' + m.id, m, a, cc, objet: /^re\s*:/i.test(objet) ? objet : 'Re: ' + objet,
+    citation: original && '\n\nLe ' + date(m.internalDate, true) + ', ' + (de.nom || de.adresse) + ' a écrit :\n' +
+      original.slice(0, 50000).split('\n').map(l => '> ' + l.trimEnd()).join('\n') });
+}
+
+function nouveauMail(colonnes) {
+  const lecture = colonnes.lastChild, place = el('div');
+  lecture.tour = (lecture.tour || 0) + 1;
+  dossier = null;
+  colonnes.classList.add('ouvert');
+  if (domaines) dessinerDossiers(colonnes);
+  lecture.replaceChildren(el('div', { className: 'barre' },
+    el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
+    el('h1', { textContent: 'Nouveau mail' })), place);
+  lecture.scrollTop = 0;
+  formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '' });
+}
+
+/** Écriture d'un mail. Le texte survit à une reconnexion, pas les fichiers. */
+function formulaire(place, { cle, m, a, cc, objet, citation }) {
+  const garde = brouillon(cle), champ = (nom, valeur) => el('input', { value: valeur, 'aria-label': nom });
+  const adresses = (nom, liste) => Object.assign(champ(nom, liste.join(', ')), { autocapitalize: 'off', spellcheck: false, inputMode: 'email' });
+  const pour = adresses('Destinataires', a), copie = adresses('Copie', cc), sujet = champ('Objet', objet);
+  if (!m) { pour.value = garde.pour || ''; copie.value = garde.copie || ''; sujet.value = garde.sujet || ''; }
+  const texte = el('textarea', { rows: m ? 8 : 12, value: garde.texte || '', placeholder: m ? 'Votre réponse' : 'Votre message', 'aria-label': m ? 'Votre réponse' : 'Votre message' });
   const citer = el('input', { type: 'checkbox', checked: true });
-  const annuler = el('button', { textContent: 'Fermer', onclick: () => {
-    if (texte.value.trim() && !confirm('Abandonner cette réponse ?')) return;
+  let fichiers = place.fichiers || []; // gardés en passant de « Répondre » à « Répondre à tous »
+  const vide = () => !texte.value.trim() && !fichiers.length;
+  const garder = () => vide() && (m || !(pour.value + copie.value + sujet.value).trim()) ? sessionStorage.removeItem(cle)
+    : sessionStorage.setItem(cle, JSON.stringify({ texte: texte.value, fichiers: fichiers.map(f => f.name),
+      ...(m ? {} : { pour: pour.value, copie: copie.value, sujet: sujet.value }) }));
+  [texte, pour, copie, sujet].forEach(x => x.oninput = garder);
+
+  const joints = el('div'), choix = el('input', { type: 'file', multiple: true, hidden: true, 'aria-label': 'Fichiers à joindre', onchange: () => {
+    ajouter([...choix.files]);
+    choix.value = '';
+  } });
+  const ajouter = nouveaux => {
+    const total = [...fichiers, ...nouveaux].reduce((n, f) => n + f.size, 0);
+    if (total > MAX_FICHIERS) return dire('Trop lourd (' + poids(total) + ') : Gmail accepte environ 18 Mo de fichiers par mail.');
+    fichiers = [...fichiers, ...nouveaux];
+    montrer();
+  };
+  const montrer = () => {
+    place.fichiers = fichiers;
+    joints.className = fichiers.length ? 'liste' : '';
+    joints.replaceChildren(...fichiers.map(f => el('div', { className: 'ligne' }, el('div', {}, el('strong', { textContent: f.name }),
+      el('div', { className: 'petit', textContent: poids(f.size) })),
+      el('button', { className: 'discret', textContent: 'Retirer', 'aria-label': 'Retirer ' + f.name, onclick: () => { fichiers = fichiers.filter(x => x !== f); montrer(); } }))));
+    garder();
+  };
+
+  const fermer = () => {
     sessionStorage.removeItem(cle);
-    place.replaceChildren();
+    place.fichiers = [];
+  };
+  const annuler = el('button', { textContent: 'Abandonner', onclick: () => {
+    if (!vide() && !confirm('Abandonner ce mail ?')) return;
+    fermer();
+    place.replaceChildren(m ? '' : el('p', { className: 'petit', textContent: 'Mail abandonné.' }));
   } });
   const envoyer = el('button', { className: 'fort', textContent: 'Envoyer', onclick: async () => {
     const vers = listeAdresses(pour.value), enCopie = listeAdresses(copie.value);
     const faux = [...vers, ...enCopie].find(x => !adresseValide(x));
     if (faux) return dire('Adresse incorrecte : ' + faux);
     if (!vers.length) return dire('Ajoutez un destinataire.');
-    if (!texte.value.trim()) return dire('Votre réponse est vide.');
-    const champs = [envoyer, annuler, texte, pour, copie, citer];
+    if (vide()) return dire('Votre mail est vide.');
+    if (!sujet.value.trim() && !confirm('Envoyer sans objet ?')) return;
+    const champs = [...place.querySelectorAll('button,input,textarea')];
     champs.forEach(x => x.disabled = true);
     envoyer.textContent = 'Envoi…';
     try {
-      const citation = citer.checked && original ? '\n\nLe ' + date(m.internalDate, true) + ', ' + (de.nom || de.adresse) + ' a écrit :\n' +
-        original.slice(0, 50000).split('\n').map(l => '> ' + l.trimEnd()).join('\n') : '';
-      await envoyerReponse(m, { a: vers, cc: enCopie, texte: texte.value.trimEnd() + citation });
-      sessionStorage.removeItem(cle);
-      place.replaceChildren(el('p', { className: 'petit', textContent: 'Réponse envoyée à ' + [...vers, ...enCopie].join(', ') + '.' }));
-      dire('Réponse envoyée.');
+      await envoyerMail({ m, a: vers, cc: enCopie, objet: sujet.value, fichiers,
+        texte: texte.value.trimEnd() + (citation && citer.checked ? citation : '') });
+      fermer();
+      place.replaceChildren(el('p', { className: 'petit', textContent: (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie].join(', ') + '.' }));
+      dire(m ? 'Réponse envoyée.' : 'Mail envoyé.');
       const env = domaines?.fixes.find(d => d.id === 'SENT');
       if (env) env.total++;
     } catch (e) {
-      if (e instanceof Expiree) sessionStorage.setItem('mail', m.id); // y revenir après la reconnexion
+      if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : 'nouveau'); // y revenir après la reconnexion
       erreur(e);
-      if (!(e instanceof Expiree) && (!e.code || e.code >= 500)) dire('Envoi incertain : regardez dans Envoyés avant de recommencer.');
+      if (!(e instanceof Expiree) && (!e.code || e.code >= 500)) dire(e.message + ' Regardez dans Envoyés avant de recommencer.');
       champs.forEach(x => x.disabled = false);
       envoyer.textContent = 'Envoyer';
     }
   } });
-  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', pour), el('label', {}, 'Copie', copie), texte,
-    el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine'), el('div', { className: 'actions' }, envoyer, annuler)));
-  texte.focus();
+  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', pour), el('label', {}, 'Copie', copie), el('label', {}, 'Objet', sujet), texte, joints,
+    citation ? el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine') : '',
+    el('div', { className: 'actions' }, envoyer, el('button', { textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
+  if (garde.fichiers?.length && !fichiers.length) dire('Ajoutez de nouveau vos fichiers : ' + garde.fichiers.join(', '));
+  if (fichiers.length) montrer();
+  (m || pour.value ? texte : pour).focus();
 }
 
 // ---------- Pièces jointes ----------
