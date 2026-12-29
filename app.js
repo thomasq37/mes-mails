@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const zone = $('contenu');
 const VUES = { mails: vueMails, fichiers: vueFichiers, newsletters: vueNewsletters, menage: vueMenage };
 let vue = 'mails', domaines = null, dossier = null, aOuvrir = '', minuteur;
+let listeOuverte = null; // domaine ou recherche à retrouver en revenant sur Mails
 let filtre = { recherche: '', type: '', logos: false, dossier: '' };
 
 function el(balise, props, ...enfants) {
@@ -72,7 +73,10 @@ async function onglet(v) {
       el('button', { textContent: 'Réessayer', onclick: () => onglet(moi) })));
   }
 }
-document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => onglet(b.dataset.vue));
+document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
+  if (b.dataset.vue === 'mails' && vue === 'mails') listeOuverte = dossier = null; // second appui : retour aux domaines
+  onglet(b.dataset.vue);
+});
 
 // ---------- Mails ----------
 const FIXES = { INBOX: 'Boîte de réception', SENT: 'Envoyés' };
@@ -96,6 +100,7 @@ async function vueMails(colonnes) {
   const cote = el('aside', { className: 'dossiers' }, attendre()), lecture = el('section', { className: 'lecture' });
   colonnes.replaceChildren(cote, lecture);
   const notifie = sessionStorage.getItem('mail');
+  let reprendre = false;
   sessionStorage.removeItem('mail');
   if (notifie === 'nouveau') nouveauMail(colonnes);
   else if (notifie) {
@@ -109,8 +114,19 @@ async function vueMails(colonnes) {
     aOuvrir = '';
     colonnes.classList.add('ouvert');
     ouvrirMail(colonnes, id, () => onglet('fichiers'), 'Retour aux pièces jointes').catch(erreur);
+  } else if (listeOuverte) {
+    reprendre = true;
+    colonnes.classList.add('ouvert');
+    lecture.append(attendre());
   } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
   if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  dessinerDossiers(colonnes);
+  if (!reprendre || !listeOuverte) return;
+  const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
+  if (frais) return ouvrirListe(colonnes, frais, jetons);
+  listeOuverte = dossier = null; // domaine vidé entre-temps
+  colonnes.classList.remove('ouvert');
+  lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
   dessinerDossiers(colonnes);
 }
 
@@ -145,6 +161,7 @@ function dessinerDossiers(colonnes) {
 async function ouvrirListe(colonnes, d, jetons = ['']) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   dossier = d.id || null;
+  listeOuverte = { d, jetons };
   colonnes.classList.add('ouvert');
   if (domaines) dessinerDossiers(colonnes);
   lecture.replaceChildren(attendre());
@@ -161,7 +178,7 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
-      el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
+      el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.id ? el('button', { textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
@@ -213,7 +230,7 @@ function boutonSupprimer(d) {
       if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
       dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''));
       domaines = null;
-      dossier = null;
+      listeOuverte = dossier = null;
       onglet('mails');
     } catch (e) { erreur(e); boite.replaceChildren(debut); }
   } });
@@ -307,7 +324,7 @@ function ouvrirReponse(place, m, tous, original) {
 function nouveauMail(colonnes) {
   const lecture = colonnes.lastChild, place = el('div');
   lecture.tour = (lecture.tour || 0) + 1;
-  dossier = null;
+  listeOuverte = dossier = null;
   colonnes.classList.add('ouvert');
   if (domaines) dessinerDossiers(colonnes);
   lecture.replaceChildren(el('div', { className: 'barre' },
