@@ -8,7 +8,7 @@ const base64url = o => btoa(String.fromCharCode(...new Uint8Array(o))).replace(/
 
 if ('serviceWorker' in navigator && top === self) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.mail) ouvrirDepuisNotification(e.data.mail); });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.mail) ouvrirDepuisNotification(e.data.mail); else if (e.data?.nouveau && !document.hidden) verifier(); });
 }
 
 async function inscription() {

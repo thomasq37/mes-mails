@@ -53,7 +53,9 @@ function ouvrirDepuisNotification(id) {
 
 async function demarrer() {
   try {
-    localStorage.setItem('adresse', (await gmail('profile')).emailAddress);
+    const profil = await gmail('profile');
+    localStorage.setItem('adresse', profil.emailAddress);
+    histoire = histoire || profil.historyId;
     $('connexion').hidden = true;
     $('app').hidden = false;
     onglet(sessionStorage.getItem('mail') ? 'mails' : sessionStorage.getItem('vue') || 'mails');
@@ -81,20 +83,92 @@ document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
 // ---------- Mails ----------
 const FIXES = { INBOX: 'Boîte de réception', SENT: 'Envoyés' };
 
-async function lireDomaines(progres) {
+async function lireDomaines(progres, changes) {
+  const connus = new Map(changes && domaines ? [...domaines.fixes, ...domaines.liste].map(d => [d.id, d]) : []);
   const tous = await libelles();
   const voulus = tous.filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id]);
   let faits = 0;
   const details = await Promise.all(voulus.map(async l => {
+    if (changes && !changes.has(l.id) && (connus.has(l.id) || vides.has(l.id))) return connus.get(l.id) || null;
     let d = {};
     try { d = await gmail('labels/' + l.id); } catch (e) { if (e.code !== 404) throw e; }
     progres(++faits, voulus.length);
     return { id: l.id, nom: l.name.replace('Domaines/', ''), titre: FIXES[l.id] || l.name.replace('Domaines/', ''),
       domaine: l.name.startsWith('Domaines/'), nonLus: l.id === 'SENT' ? 0 : d.messagesUnread || 0, total: d.messagesTotal || 0 };
   }));
-  domaines = { fixes: details.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || a.id.localeCompare(b.id)),
-    liste: details.filter(d => d.domaine && d.total) };
+  vides = new Set(details.map((d, i) => !d || !d.total ? voulus[i].id : '').filter(Boolean));
+  const lus = details.filter(Boolean);
+  domaines = { fixes: lus.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || a.id.localeCompare(b.id)),
+    liste: lus.filter(d => d.domaine && d.total) };
 }
+
+// ---------- Mise à jour automatique ----------
+let histoire = '', vides = new Set(), verification = null, encore = false;
+
+/** Demande à Gmail ce qui a changé depuis la dernière fois, et ne relit que cela. */
+function verifier() {
+  if (verification) { encore = true; return verification; }
+  verification = (async () => {
+    do {
+      encore = false;
+      if (!histoire || !domaines || !jeton()) return;
+      const changes = new Set();
+      let page = '', suite = histoire;
+      try {
+        do {
+          const r = await gmail('history?' + param({ startHistoryId: histoire, maxResults: 500, pageToken: page }));
+          for (const h of r.history || []) {
+            for (const x of [...(h.messagesAdded || []), ...(h.messagesDeleted || []), ...(h.labelsAdded || []), ...(h.labelsRemoved || [])]) {
+              entetesLus.delete(x.message.id);
+              [...(x.message.labelIds || []), ...(x.labelIds || [])].forEach(l => changes.add(l));
+            }
+          }
+          suite = r.historyId || suite;
+          page = r.nextPageToken || '';
+        } while (page);
+      } catch (e) {
+        if (e.code !== 404) throw e;
+        suite = (await gmail('profile')).historyId; // trop ancien : tout relire
+        entetesLus.clear();
+        await lireDomaines(() => {});
+        changes.add('INBOX');
+      }
+      if (changes.size) {
+        await lireDomaines(() => {}, changes);
+        redessiner();
+      }
+      histoire = suite;
+    } while (encore);
+  })().catch(e => { if (e instanceof Expiree) erreur(e); }) // sinon, on réessaiera à la prochaine occasion
+    .finally(() => { verification = null; });
+  return verification;
+}
+
+/** Met l'écran à jour sans déranger : ni pendant une lecture, ni pendant l'écriture. */
+function redessiner() {
+  const colonnes = zone.querySelector('.colonnes');
+  if (vue !== 'mails' || !colonnes?.querySelector('.dossiers input')) return;
+  dessinerDossiers(colonnes);
+  const lecture = colonnes.lastChild;
+  if (lecture.dataset.mode !== 'liste' || !listeOuverte || lecture.querySelector('.confirmer')) return;
+  const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
+  if (frais) ouvrirListe(colonnes, frais, jetons, true);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || $('app').hidden) return;
+  if (jeton()) return verifier();
+  // Session finie pendant l'absence : reconnexion sans rien demander, en gardant sa place.
+  if (!navigator.onLine || sessionStorage.getItem('essai') || document.querySelector('.ecrire, dialog[open]') || Object.keys(enAttente).length) return;
+  const lecture = zone.querySelector('.lecture');
+  if (listeOuverte) sessionStorage.setItem('liste', JSON.stringify(listeOuverte));
+  if (vue === 'mails' && lecture?.dataset.mode === 'mail') sessionStorage.setItem('mail', lecture.dataset.mail);
+  connecter(true);
+});
+// Sans notifications sur cet appareil, rien ne signale un mail : on regarde quand la page est à l'écran.
+setInterval(async () => {
+  if (!document.hidden && !$('app').hidden && jeton() && !(await inscription().catch(() => null))) verifier();
+}, 60000);
 
 async function vueMails(colonnes) {
   const cote = el('aside', { className: 'dossiers' }, attendre()), lecture = el('section', { className: 'lecture' });
@@ -105,7 +179,6 @@ async function vueMails(colonnes) {
   if (notifie === 'nouveau') nouveauMail(colonnes);
   else if (notifie) {
     colonnes.classList.add('ouvert');
-    domaines = null; // le nouveau mail change les compteurs
     ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux domaines').catch(e => {
       lecture.replaceChildren(el('p', { textContent: e.code === 404 ? 'Ce mail n’existe plus.' : e.message }));
     });
@@ -119,7 +192,8 @@ async function vueMails(colonnes) {
     colonnes.classList.add('ouvert');
     lecture.append(attendre());
   } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
-  if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  if (domaines) verifier(); // affiche tout de suite, puis met à jour
+  else await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
   dessinerDossiers(colonnes);
   if (!reprendre || !listeOuverte) return;
   const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
@@ -158,17 +232,20 @@ function dessinerDossiers(colonnes) {
   cote.scrollTop = haut;
 }
 
-async function ouvrirListe(colonnes, d, jetons = ['']) {
+async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   dossier = d.id || null;
   listeOuverte = { d, jetons };
-  colonnes.classList.add('ouvert');
-  if (domaines) dessinerDossiers(colonnes);
-  lecture.replaceChildren(attendre());
+  if (!discret) {
+    lecture.dataset.mode = 'liste';
+    colonnes.classList.add('ouvert');
+    if (domaines) dessinerDossiers(colonnes);
+    lecture.replaceChildren(attendre());
+  }
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
     const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
-    if (tour !== lecture.tour) return; // un autre dossier a été ouvert entre-temps
+    if (tour !== lecture.tour || (discret && lecture.querySelector('.confirmer'))) return; // un autre dossier a été ouvert entre-temps
     const revenir = () => ouvrirListe(colonnes, d, jetons);
     const lignes = mails.map(m => {
       const envoye = (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
@@ -186,8 +263,9 @@ async function ouvrirListe(colonnes, d, jetons = ['']) {
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
         el('button', { textContent: 'Plus récents', disabled: jetons.length < 2, onclick: () => ouvrirListe(colonnes, d, jetons.slice(0, -1)) }),
         el('button', { textContent: 'Plus anciens', disabled: !r.nextPageToken, onclick: () => ouvrirListe(colonnes, d, [...jetons, r.nextPageToken]) })) : '');
-    lecture.scrollTop = 0;
+    if (!discret) lecture.scrollTop = 0;
   } catch (e) {
+    if (discret && !(e instanceof Expiree)) return; // la liste déjà affichée reste valable
     erreur(e);
     if (tour === lecture.tour) lecture.replaceChildren(el('p', { textContent: e.message }),
       el('button', { textContent: 'Réessayer', onclick: () => ouvrirListe(colonnes, d, jetons) }));
@@ -220,7 +298,7 @@ function boutonSupprimer(d) {
   const boite = el('div', { className: 'actions' });
   const debut = el('button', { className: 'discret danger', textContent: 'Supprimer tout' });
   const non = el('button', { textContent: 'Annuler', onclick: () => boite.replaceChildren(debut) });
-  const oui = el('button', { className: 'danger', textContent: 'Mettre ' + nb(d.total, 'mail') + ' à la corbeille', onclick: async () => {
+  const oui = el('button', { className: 'danger confirmer', textContent: 'Mettre ' + nb(d.total, 'mail') + ' à la corbeille', onclick: async () => {
     oui.disabled = non.disabled = true;
     try {
       const ids = await identifiants('-is:starred', d.id);
@@ -247,6 +325,8 @@ const echapper = t => t.replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 
 async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
+  lecture.dataset.mode = 'mail';
+  lecture.dataset.mail = id;
   lecture.replaceChildren(attendre());
   const m = await gmail('messages/' + id + '?format=full');
   const tout = parties(m.payload), corps = tout.filter(p => !jointe(p));
@@ -323,6 +403,7 @@ function ouvrirReponse(place, m, tous, original) {
 
 function nouveauMail(colonnes) {
   const lecture = colonnes.lastChild, place = el('div');
+  lecture.dataset.mode = 'ecrire';
   lecture.tour = (lecture.tour || 0) + 1;
   listeOuverte = dossier = null;
   colonnes.classList.add('ouvert');
@@ -619,7 +700,9 @@ else {
   const mail = new URLSearchParams(location.search).get('mail');
   if (/^[\w-]+$/.test(mail || '')) sessionStorage.setItem('mail', mail);
   if (mail) history.replaceState(null, '', location.pathname + location.hash);
+  try { listeOuverte = JSON.parse(sessionStorage.getItem('liste')); } catch (e) { /* tant pis pour la place */ }
   const raison = retourConnexion();
+  if (jeton()) sessionStorage.removeItem('liste');
   if (jeton()) demarrer();
   else if (CLIENT_ID && !raison && localStorage.getItem('adresse') && !sessionStorage.getItem('essai')) connecter(true);
   else montrerConnexion(raison);

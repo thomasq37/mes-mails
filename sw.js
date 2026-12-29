@@ -8,7 +8,8 @@ self.addEventListener('push', e => {
   try { m = e.data.json(); } catch (err) { /* message illisible : notification simple */ }
   const bulle = Number.isInteger(m.nonLus) && self.navigator.setAppBadge
     ? (m.nonLus ? self.navigator.setAppBadge(m.nonLus) : self.navigator.clearAppBadge()).catch(() => {}) : null;
-  e.waitUntil(Promise.all([bulle, self.registration.showNotification(m.titre || 'Nouveau mail',
+  const pages = self.clients.matchAll({ type: 'window' }).then(l => l.forEach(c => c.postMessage({ nouveau: true })));
+  e.waitUntil(Promise.all([bulle, pages, self.registration.showNotification(m.titre || 'Nouveau mail',
     { body: m.texte || '', icon: 'icone.png', data: { id: m.id || '' } })]));
 });
 
