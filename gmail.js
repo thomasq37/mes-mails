@@ -71,7 +71,7 @@ async function reserver(points, fond) {
       sessionStorage.setItem('depenses', JSON.stringify(depenses));
       return;
     }
-    if (!fond && !prevenu) { prevenu = true; dire('Beaucoup de demandes à Gmail : la suite arrive dans quelques instants.'); }
+    if (!fond && !prevenu && !document.querySelector('#message button')) { prevenu = true; dire('Beaucoup de demandes à Gmail : la suite arrive dans quelques instants.'); }
     await pause(Math.min(1000, FENETRE / 60) + Math.random() * 100);
   }
 }

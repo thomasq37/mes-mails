@@ -12,8 +12,8 @@ function el(balise, props, ...enfants) {
   e.append(...enfants.filter(x => x !== null && x !== undefined && x !== ''));
   return e;
 }
-function dire(texte) {
-  $('message').textContent = texte;
+function dire(texte, action) {
+  $('message').replaceChildren(texte, action ? el('button', { textContent: action.nom, onclick: () => { $('message').textContent = ''; action.faire(); } }) : '');
   clearTimeout(minuteur);
   minuteur = setTimeout(() => $('message').textContent = '', 6000);
 }
@@ -150,7 +150,7 @@ function redessiner() {
   if (vue !== 'mails' || !colonnes?.querySelector('.dossiers input')) return;
   dessinerDossiers(colonnes);
   const lecture = colonnes.lastChild;
-  if (lecture.dataset.mode !== 'liste' || !listeOuverte || lecture.querySelector('.confirmer')) return;
+  if (lecture.dataset.mode !== 'liste' || !listeOuverte || lecture.querySelector('.confirmer, .glisse.ouverte, .glisse.bouge')) return;
   const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
   if (frais) ouvrirListe(colonnes, frais, jetons, true);
 }
@@ -245,14 +245,15 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
     const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
-    if (tour !== lecture.tour || (discret && lecture.querySelector('.confirmer'))) return; // un autre dossier a été ouvert entre-temps
+    if (tour !== lecture.tour || (discret && lecture.querySelector('.confirmer, .glisse.ouverte, .glisse.bouge'))) return; // un autre dossier a été ouvert entre-temps
     const revenir = () => ouvrirListe(colonnes, d, jetons);
-    const lignes = mails.map(m => {
+    const lignes = mails.filter(m => !supprimes.has(m.id)).map(m => {
       const envoye = (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
-      return el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
+      const ligne = el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
         el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué') }),
         el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
+      return glissable(ligne, m);
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
@@ -270,6 +271,105 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     if (tour === lecture.tour) lecture.replaceChildren(el('p', { textContent: e.message }),
       el('button', { textContent: 'Réessayer', onclick: () => ouvrirListe(colonnes, d, jetons) }));
   }
+}
+
+// ---------- Supprimer un mail ----------
+const supprimes = new Set(); // Gmail les renvoie parfois encore quelques secondes
+
+function ajusterCompteurs(m, sens) {
+  if (!domaines) return;
+  [...domaines.fixes, ...domaines.liste].filter(d => (m.labelIds || []).includes(d.id)).forEach(d => {
+    d.total = Math.max(0, d.total + sens);
+    if (d.id !== 'SENT' && m.labelIds.includes('UNREAD')) d.nonLus = Math.max(0, d.nonLus + sens);
+  });
+  const colonnes = zone.querySelector('.colonnes');
+  if (vue === 'mails' && colonnes?.querySelector('.dossiers input')) dessinerDossiers(colonnes);
+}
+
+/** Met un mail à la corbeille, avec la possibilité de revenir en arrière. Renvoie faux si Gmail refuse. */
+async function supprimerMail(m) {
+  const avant = { ...m, labelIds: [...(entetesLus.get(m.id)?.m.labelIds || m.labelIds || [])] };
+  supprimes.add(m.id);
+  try { await modifier([m.id], ['TRASH'], ['INBOX']); } catch (e) {
+    supprimes.delete(m.id);
+    erreur(e);
+    return false;
+  }
+  ajusterCompteurs(avant, -1);
+  majBulle();
+  dire('Mail à la corbeille.', { nom: 'Annuler', faire: essayer(async () => {
+    await modifier([m.id], avant.labelIds.includes('INBOX') ? ['INBOX'] : [], ['TRASH']);
+    supprimes.delete(m.id);
+    ajusterCompteurs(avant, 1);
+    majBulle();
+    redessiner();
+    dire('Mail remis à sa place.');
+  }) });
+  setTimeout(() => supprimes.delete(m.id), 60000);
+  setTimeout(verifier, 1500); // complète la liste avec le mail suivant
+  return true;
+}
+
+/** Glisser vers la gauche : un peu pour voir le bouton, jusqu'au bout pour supprimer. */
+function glissable(ligne, m) {
+  const LARGEUR = 104;
+  let depart = null, x = 0, finGeste = 0;
+  const placer = (n, anime) => {
+    x = n;
+    ligne.style.transition = anime ? 'transform .2s' : 'none';
+    ligne.style.transform = n ? 'translateX(' + n + 'px)' : '';
+  };
+  const fermer = () => { placer(0, true); boite.classList.remove('ouverte', 'loin'); };
+  const supprimer = async () => {
+    boite.classList.add('part');
+    placer(-boite.offsetWidth, true);
+    if (await supprimerMail(m)) {
+      const liste = boite.parentElement;
+      boite.remove();
+      if (liste && !liste.children.length) liste.replaceWith(el('p', { textContent: 'Aucun mail ici.' }));
+    } else {
+      boite.classList.remove('part');
+      fermer();
+    }
+  };
+  const boite = el('div', { className: 'glisse' }, el('button', { className: 'jeter', textContent: 'Supprimer', 'aria-label': 'Supprimer : ' + (entete(m, 'subject') || 'mail sans objet'), onclick: supprimer }), ligne);
+  boite.fermer = fermer;
+
+  ligne.addEventListener('pointerdown', e => {
+    finGeste = 0; // un nouvel appui compte toujours
+    if (e.pointerType === 'mouse' || !e.isPrimary) return; // à la souris, le bouton apparaît au survol
+    document.querySelectorAll('.glisse.ouverte').forEach(b => { if (b !== boite) b.fermer(); });
+    depart = { px: e.clientX, py: e.clientY, x };
+  });
+  ligne.addEventListener('pointermove', e => {
+    if (!depart) return;
+    const dx = e.clientX - depart.px, dy = e.clientY - depart.py;
+    if (!boite.classList.contains('bouge')) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return; // défilement ou simple appui
+      boite.classList.add('bouge');
+      ligne.setPointerCapture(e.pointerId);
+    }
+    placer(Math.min(0, Math.max(-boite.offsetWidth, depart.x + dx)));
+    boite.classList.toggle('loin', -x > boite.offsetWidth * .6);
+  });
+  const finir = annule => {
+    if (!depart) return;
+    depart = null;
+    if (!boite.classList.contains('bouge')) return;
+    boite.classList.remove('bouge');
+    finGeste = Date.now();
+    if (!annule && boite.classList.contains('loin')) return supprimer();
+    if (!annule && -x > LARGEUR / 2) { boite.classList.add('ouverte'); placer(-LARGEUR, true); } else fermer();
+  };
+  ligne.addEventListener('pointerup', () => finir(false));
+  ligne.addEventListener('pointercancel', () => finir(true));
+  // Le relâchement du doigt ne doit pas ouvrir le mail ; un appui sur une ligne ouverte la referme.
+  ligne.addEventListener('click', e => {
+    if (Date.now() - finGeste > 350 && !boite.classList.contains('ouverte')) return;
+    e.stopImmediatePropagation();
+    if (Date.now() - finGeste > 350) fermer();
+  }, true);
+  return boite;
 }
 
 function boutonToutLu(colonnes, d, revenir) {
@@ -360,6 +460,10 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   const repondre = tous => { ouvrirReponse(zoneReponse, m, tous, original); };
   lecture.replaceChildren(el('div', { className: 'barre' },
     el('button', { textContent: retour, onclick: revenir }),
+    el('button', { className: 'danger', textContent: 'Supprimer', onclick: e => {
+      e.target.disabled = true;
+      supprimerMail(m).then(ok => { if (ok) revenir(); else e.target.disabled = false; });
+    } }),
     el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
       await modifier([id], ['UNREAD'], []);
       majBulle();
