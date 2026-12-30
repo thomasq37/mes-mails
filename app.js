@@ -41,6 +41,8 @@ $('quitter').onclick = () => {
   sessionStorage.clear();
   localStorage.removeItem('adresse');
   localStorage.removeItem('contacts');
+  localStorage.removeItem('favoris');
+  favoris = new Set();
   location.reload();
 };
 $('actualiser').onclick = () => { domaines = null; entetesLus.clear(); onglet(vue); };
@@ -60,6 +62,7 @@ async function demarrer() {
     $('app').hidden = false;
     onglet(sessionStorage.getItem('mail') ? 'mails' : sessionStorage.getItem('vue') || 'mails');
     majBulle();
+    chargerFavoris();
   } catch (e) { montrerConnexion(e.message); }
 }
 
@@ -136,6 +139,7 @@ function verifier() {
       if (changes.size) {
         await lireDomaines(() => {}, changes);
         redessiner();
+        if (changes.has(libelleReglages)) chargerFavoris(); // changés sur un autre appareil
       }
       histoire = suite;
     } while (encore);
@@ -204,6 +208,50 @@ async function vueMails(colonnes) {
   dessinerDossiers(colonnes);
 }
 
+// ---------- Domaines favoris (gardés dans Gmail, donc les mêmes partout) ----------
+let favoris = new Set(), favorisEnCours = 0, libelleReglages = '';
+try { favoris = new Set(JSON.parse(localStorage.getItem('favoris')) || []); } catch (e) { /* relus dans Gmail */ }
+
+function montrerFavoris() {
+  localStorage.setItem('favoris', JSON.stringify([...favoris]));
+  const colonnes = zone.querySelector('.colonnes');
+  if (vue === 'mails' && domaines && colonnes?.querySelector('.dossiers input')) dessinerDossiers(colonnes);
+  const etoile = zone.querySelector('.etoile');
+  if (etoile) etoile.maj();
+}
+
+async function chargerFavoris() {
+  try {
+    const avant = favoris, { reglages, label } = await lireReglages();
+    libelleReglages = label || '';
+    if (favorisEnCours || favoris !== avant) return; // modifiés pendant la lecture
+    favoris = new Set(reglages.favoris || []);
+    montrerFavoris();
+  } catch (e) { /* on garde ceux de cet appareil */ }
+}
+
+function boutonFavori(d) {
+  const b = el('button', { className: 'etoile', onclick: async () => {
+    const ajout = !favoris.has(d.nom);
+    const changer = oui => { favoris = new Set(favoris); if (oui) favoris.add(d.nom); else favoris.delete(d.nom); montrerFavoris(); };
+    changer(ajout);
+    favorisEnCours++;
+    try {
+      await modifierReglages(r => { r.favoris = [...new Set(r.favoris || [])].filter(n => n !== d.nom).concat(ajout ? d.nom : []); });
+    } catch (e) {
+      changer(!ajout);
+      erreur(e);
+    } finally { favorisEnCours--; }
+  } });
+  b.maj = () => {
+    const oui = favoris.has(d.nom);
+    b.textContent = (oui ? '★' : '☆') + ' Favori';
+    b.setAttribute('aria-pressed', oui);
+  };
+  b.maj();
+  return b;
+}
+
 function dessinerDossiers(colonnes) {
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
   const bouton = d => el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
@@ -217,8 +265,10 @@ function dessinerDossiers(colonnes) {
     const mot = recherche.value.trim().toLowerCase();
     const ok = domaines.liste.filter(d => d.nom.toLowerCase().includes(mot))
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
-    const nonLus = ok.filter(d => d.nonLus), lus = ok.filter(d => !d.nonLus);
-    liste.replaceChildren(...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
+    const preferes = ok.filter(d => favoris.has(d.nom)), autres = ok.filter(d => !favoris.has(d.nom));
+    const nonLus = autres.filter(d => d.nonLus), lus = autres.filter(d => !d.nonLus);
+    liste.replaceChildren(...(preferes.length ? [el('h2', { textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
+      ...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
       ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
   };
   recherche.oninput = dessiner;
@@ -258,6 +308,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
+      d.domaine ? boutonFavori(d) : '',
       d.id ? el('button', { textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),

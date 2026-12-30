@@ -285,7 +285,13 @@ function enregistrerChoix(choix) {
 }
 
 /** Relit les réglages, les modifie, puis remplace le mail qui les contient. */
-async function modifierReglages(changer) {
+let tourReglages = Promise.resolve(); // une modification à la fois, sinon la seconde effacerait la première
+function modifierReglages(changer) {
+  const suite = tourReglages.then(() => remplacerReglages(changer));
+  tourReglages = suite.catch(() => {});
+  return suite;
+}
+async function remplacerReglages(changer) {
   let { reglages, ids, label } = await lireReglages();
   changer(reglages);
   label = label || (await gmail('labels', { name: REGLAGES })).id;
