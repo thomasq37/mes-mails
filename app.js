@@ -636,7 +636,6 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
     } catch (e) {
       if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : 'nouveau'); // y revenir après la reconnexion
       erreur(e);
-      if (!(e instanceof Expiree) && (!e.code || e.code >= 500)) dire(e.message + ' Regardez dans Envoyés avant de recommencer.');
       champs.forEach(x => x.disabled = false);
       envoyer.textContent = 'Envoyer';
     }

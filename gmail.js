@@ -252,11 +252,40 @@ async function envoyerMail({ m, a, cc, objet, texte, fichiers }) {
     }
     mail.push('\r\n--' + limite + '--\r\n');
   }
-  // Envoi en deux parties (réglages, puis mail) : le seul qui accepte de gros fichiers.
-  const envoi = 'envoi-' + crypto.randomUUID();
-  return gmail('messages/send', new Blob(['--' + envoi + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
-    JSON.stringify(m ? { threadId: m.threadId } : {}), '\r\n--' + envoi + '\r\nContent-Type: message/rfc822\r\n\r\n',
-    ...mail, '\r\n--' + envoi + '--'], { type: 'multipart/related; boundary=' + envoi }));
+  const avant = new Set(await derniersEnvois());
+  const fil = m ? { threadId: m.threadId } : {}, entier = new Blob(mail);
+  try {
+    if (entier.size <= PETIT_ENVOI) {
+      return await gmail('messages/send', { ...fil, raw: (await lireBase64(entier)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
+    }
+    // Gros fichiers : adresse prévue pour eux, mais dont le navigateur n'a pas le droit de lire
+    // la réponse. L'appel semble donc échouer même quand le mail est parti.
+    const envoi = 'envoi-' + crypto.randomUUID();
+    return await gmail('messages/send', new Blob(['--' + envoi + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
+      JSON.stringify(fil), '\r\n--' + envoi + '\r\nContent-Type: message/rfc822\r\n\r\n',
+      entier, '\r\n--' + envoi + '--'], { type: 'multipart/related; boundary=' + envoi }));
+  } catch (e) {
+    if (e instanceof Expiree || (e.code && e.code < 500)) throw e; // refus net : rien n'est parti
+    if (await estParti(avant, propre(objet))) return {};
+    throw new Error('Envoi non confirmé par Gmail. Regardez dans Envoyés avant de recommencer.');
+  }
+}
+
+const PETIT_ENVOI = 5e6, VERIFS_ENVOI = [300, 1500, 3000, 5000];
+const derniersEnvois = async () => ((await gmail('messages?' + param({ labelIds: 'SENT', maxResults: 10 }))).messages || []).map(x => x.id);
+
+/** Sans réponse claire de Gmail, cherche dans Envoyés un nouveau mail portant cet objet. */
+async function estParti(avant, objet) {
+  const simple = t => t.replace(/\s+/g, ' ').trim();
+  for (const ms of VERIFS_ENVOI) {
+    await pause(ms);
+    try {
+      for (const id of await derniersEnvois()) {
+        if (!avant.has(id) && simple(entete(await lireEntetes(id), 'subject')) === simple(objet)) return true;
+      }
+    } catch (e) { if (e instanceof Expiree) return false; } // coupure : on réessaie
+  }
+  return false;
 }
 
 // ---------- Réglages partagés avec le ménage ----------
