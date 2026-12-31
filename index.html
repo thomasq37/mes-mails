@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://gmail.googleapis.com; img-src 'self' data: blob:; frame-src blob:; object-src blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://gmail.googleapis.com; img-src 'self' data: blob:; frame-src blob:; object-src blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="maj" role="status"></div>
 <div id="connexion" hidden>
   <h1>Mes mails</h1>
   <p id="raison" role="status"></p>
@@ -40,5 +41,6 @@
 <script src="contacts.js"></script>
 <script src="notifications.js"></script>
 <script src="app.js"></script>
+<script src="maj.js"></script>
 </body>
 </html>

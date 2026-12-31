@@ -159,14 +159,19 @@ function redessiner() {
   if (frais) ouvrirListe(colonnes, frais, jetons, true);
 }
 
+/** Retient le domaine et le mail ouverts, pour y revenir après un rechargement. */
+function garderPlace() {
+  const lecture = zone.querySelector('.lecture');
+  if (listeOuverte) sessionStorage.setItem('liste', JSON.stringify(listeOuverte));
+  if (vue === 'mails' && lecture?.dataset.mode === 'mail') sessionStorage.setItem('mail', lecture.dataset.mail);
+}
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || $('app').hidden) return;
   if (jeton()) return verifier();
   // Session finie pendant l'absence : reconnexion sans rien demander, en gardant sa place.
   if (!navigator.onLine || sessionStorage.getItem('essai') || document.querySelector('.ecrire, dialog[open]') || Object.keys(enAttente).length) return;
-  const lecture = zone.querySelector('.lecture');
-  if (listeOuverte) sessionStorage.setItem('liste', JSON.stringify(listeOuverte));
-  if (vue === 'mails' && lecture?.dataset.mode === 'mail') sessionStorage.setItem('mail', lecture.dataset.mail);
+  garderPlace();
   connecter(true);
 });
 // Sans notifications sur cet appareil, rien ne signale un mail : on regarde quand la page est à l'écran.

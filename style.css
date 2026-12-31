@@ -136,3 +136,5 @@ textarea { width:100%; box-sizing:border-box; padding:10px 12px; border:1px soli
   header > button { margin:6px 0; } input, textarea, select { font-size:16px; }
   button, .bouton { min-height:42px; }
 }
+#maj { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px 14px; padding:9px 16px; background:var(--vert-f); color:var(--vert); font-weight:600; }
+#maj:empty { display:none; }
