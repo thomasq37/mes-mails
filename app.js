@@ -387,7 +387,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
-      el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
+      el('button', { className: 'retour contour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine ? boutonFavori(d) : '',
@@ -671,7 +671,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   const original = p?.mimeType === 'text/plain' ? brut : texteHtml(brut);
   const repondre = tous => { ouvrirReponse(zoneReponse, m, tous, original); };
   lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { textContent: retour, onclick: revenir }),
+    el('button', { className: 'contour', textContent: retour, onclick: revenir }),
     el('button', { className: 'danger', textContent: 'Supprimer', onclick: e => {
       e.target.disabled = true;
       supprimerMail(m).then(ok => { if (ok) revenir(); else e.target.disabled = false; });
@@ -725,7 +725,7 @@ function nouveauMail(colonnes) {
   colonnes.classList.add('ouvert');
   if (domaines) dessinerDossiers(colonnes);
   lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { className: 'retour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
+    el('button', { className: 'retour contour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
     el('h1', { textContent: 'Nouveau mail' })), place);
   lecture.scrollTop = 0;
   formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '' });

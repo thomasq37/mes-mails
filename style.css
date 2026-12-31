@@ -16,6 +16,7 @@ button:hover { border-color:var(--accent); }
 button:disabled { opacity:.5; cursor:default; }
 button.fort { background:var(--accent); border-color:var(--accent); color:var(--carte); font-weight:600; }
 button.discret { background:none; border-color:transparent; color:var(--doux); }
+button.contour { border-color:var(--accent); color:var(--accent); } button.contour:hover { background:var(--leger); }
 button.danger { background:var(--rouge-f); border-color:var(--rouge-t); color:var(--rouge); }
 button.vert { background:var(--vert-f); border-color:var(--vert-t); color:var(--vert); }
 button.violet { background:var(--violet-f); border-color:var(--violet-t); color:var(--violet); }
