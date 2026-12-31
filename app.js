@@ -495,6 +495,7 @@ function pastille(d) {
 
 /** Sur téléphone, Non classés, Envoyés et Anciens sont dans le menu plutôt qu'en tête de liste. */
 function dessinerRangements() {
+  peindreTotal();
   $('rangements')?.replaceChildren(...[['INBOX', FIXES.INBOX], ['SENT', FIXES.SENT], ['DRAFT', FIXES.DRAFT], ['anciens', 'Anciens']].map(([cle, titre]) => {
     const connu = domaines?.fixes.find(d => d.titre === titre);
     return el('button', { className: cle.toLowerCase(), onclick: essayer(async () => {
@@ -798,6 +799,7 @@ function supprimerDomaine(d) {
   });
 }
 
+const TOUS_MAILS = '*mails';
 const partis = new Set(); // expéditeurs supprimés à l'écran, avant même la réponse de Gmail
 const annulables = []; // suppressions qu'on peut défaire, la plus récente en dernier
 let fileSuppressions = Promise.resolve(), verifierPlusTard;
@@ -1332,27 +1334,16 @@ function compterFichiers(id) {
   });
 }
 
-/** Totaux de toute la boîte, à côté de « Mails » et « Pièces jointes » dans le menu. */
+/** Totaux du menu : mails des expéditeurs de la page Mails, pièces jointes de toute la boîte. */
 function compterTout() {
   peindreTotal();
-  if (!jeton()) return;
-  compterFichiers('');
-  compterMails();
+  if (jeton()) compterFichiers('');
 }
-let mailsEnCompte = false;
-async function compterMails() {
-  if (mailsEnCompte) return;
-  mailsEnCompte = true;
-  try { // spam et corbeille ne sont jamais dans cette liste
-    const n = (await identifiants('-in:drafts -label:reglages-mes-mails')).length;
-    if (!jeton()) return;
-    comptes[TOUS_MAILS] = n;
-    garder('comptes', comptes);
-    peindreTotal();
-  } catch (e) { /* le dernier total connu reste affiché */ } finally { mailsEnCompte = false; }
-}
-const TOUS_MAILS = '*mails';
 function peindreTotal() {
+  if (domaines) {
+    const n = domaines.liste.filter(d => !partis.has(d.id)).reduce((t, d) => t + d.total, 0);
+    if (n !== comptes[TOUS_MAILS]) { comptes[TOUS_MAILS] = n; garder('comptes', comptes); }
+  }
   for (const [id, n] of [['total-fichiers', comptes['']], ['total-mails', comptes[TOUS_MAILS]]])
     $(id)?.replaceChildren(n === undefined ? '' : n.toLocaleString('fr-FR'));
 }
