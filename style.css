@@ -66,7 +66,9 @@ nav [data-vue=menage][aria-selected=true] { color:var(--jaune); }
 .badge { flex:none; background:var(--accent); color:var(--carte); font-weight:700; font-size:12.5px;
   border-radius:99px; padding:1px 8px; font-variant-numeric:tabular-nums; }
 .barre { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px; }
-.barre h1 { flex:1 1 200px; }
+.lecture h1 { font-size:17px; font-weight:600; line-height:1.35; }
+.barre h1 { flex:1 1 160px; min-width:0; display:flex; align-items:center; gap:8px; font-size:16px; font-weight:500; }
+.barre h1 span:last-child { min-width:0; }
 .liste { background:var(--carte); border:1px solid var(--trait); border-radius:10px; overflow:hidden; }
 .mail { display:grid; grid-template-columns:minmax(90px,190px) minmax(0,1fr) auto; gap:12px; width:100%;
   text-align:left; border:0; border-radius:0; background:none; padding:10px 14px; }
