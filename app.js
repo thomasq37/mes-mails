@@ -330,6 +330,7 @@ function pastille(d) {
 
 function dessinerDossiers(colonnes) {
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
+  const actif = document.activeElement, curseur = cote.contains(actif) && actif.type === 'search' ? actif.selectionStart : null;
   const bouton = d => {
     const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
       'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
@@ -339,9 +340,16 @@ function dessinerDossiers(colonnes) {
     return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true, () => nommerDomaine(d)) : ligne;
   };
   const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
-  const liste = el('div');
+  recherche.enterKeyHint = 'search';
+  const liste = el('div'), partout = el('div');
+  const chercher = () => {
+    const q = recherche.value.trim();
+    if (q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q });
+  };
   const dessiner = () => {
     const mot = recherche.value.trim().toLowerCase();
+    partout.replaceChildren(mot ? el('button', { className: 'dossier partout', onclick: chercher }, el('span', { className: 'pastille loupe', 'aria-hidden': 'true' }),
+      el('span', { className: 'nom' }, el('span', { textContent: 'Chercher « ' + recherche.value.trim() + ' » dans les mails' }))) : '');
     const ok = domaines.liste.filter(d => (d.nom + ' ' + surnom(d)).toLowerCase().includes(mot))
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
     const preferes = ok.filter(d => favoris.has(d.nom)), autres = ok.filter(d => !favoris.has(d.nom));
@@ -351,14 +359,13 @@ function dessinerDossiers(colonnes) {
       ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
   };
   recherche.oninput = dessiner;
-  recherche.onkeydown = e => {
-    const q = recherche.value.trim();
-    if (e.key === 'Enter' && q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q });
-  };
+  recherche.onkeydown = e => { if (e.key === 'Enter') chercher(); };
   dessiner();
-  cote.replaceChildren(el('button', { className: 'fort ecrire-bouton', textContent: 'Nouveau mail', onclick: () => nouveauMail(colonnes) }), recherche, el('p', { className: 'petit', textContent: 'Entrée pour chercher dans tous les mails.' }),
+  cote.replaceChildren(el('div', { className: 'tete' }, el('div', { className: 'champ loupe' }, recherche),
+    el('button', { className: 'fort ecrire-bouton crayon', title: 'Nouveau mail', onclick: () => nouveauMail(colonnes) }, el('span', { textContent: 'Nouveau mail' }))), partout,
     ...domaines.fixes.map(bouton), liste);
   cote.scrollTop = haut;
+  if (curseur !== null) { recherche.focus({ preventScroll: true }); recherche.setSelectionRange(curseur, curseur); } // on tapait
 }
 
 async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
