@@ -240,7 +240,7 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
   #rangements { display:grid; gap:2px; margin:8px 0; padding:8px 0; border:solid var(--trait); border-width:1px 0; }
   #tiroir button { min-height:46px; }
   #rangements button::before { background:var(--doux) !important; }
-  #rangements .nom { flex:1; } #rangements .petit { font-weight:400; }
+  #tiroir .nom { flex:1; } #tiroir .petit { font-weight:400; }
 }
 #tirer.fait { background:var(--vert-f); color:var(--vert); }
 .fait .fleche { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); animation:coche .25s ease-out; }
@@ -257,3 +257,4 @@ button.sortir::before { content:""; width:18px; height:18px; background:currentC
   .nom-en-haut .icone.crayon { order:-3; }
   .nom-en-haut > .petit { order:-1; box-sizing:border-box; flex:0 0 100%; margin-top:-16px; padding-left:36px; }
 }
+@media (min-width:761px) { #total-fichiers:not(:empty) { margin-left:6px; font-weight:400; } }

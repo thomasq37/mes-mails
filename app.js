@@ -157,8 +157,9 @@ async function onglet(v) {
   sessionStorage.setItem('vue', vue);
   document.querySelectorAll('[role=tab]').forEach(b => {
     b.setAttribute('aria-selected', b.dataset.vue === vue);
-    if (b.dataset.vue === vue && $('titre')) $('titre').textContent = vue === 'mails' ? '' : b.textContent;
+    if (b.dataset.vue === vue && $('titre')) $('titre').textContent = vue === 'mails' ? '' : (b.querySelector('.nom') || b).textContent;
   });
+  if (innerWidth > 760) compterTout(); // sur téléphone, à l'ouverture du menu
   const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
   zone.replaceChildren(haut);
   try {
@@ -172,7 +173,7 @@ async function onglet(v) {
 }
 // Sur téléphone, les rubriques sont dans un menu : il se referme une fois le choix fait.
 let menuFerme = 0;
-$('tiroir')?.addEventListener('beforetoggle', e => { if (e.newState === 'closed') menuFerme = Date.now(); });
+$('tiroir')?.addEventListener('beforetoggle', e => { if (e.newState === 'closed') menuFerme = Date.now(); else compterTout(); });
 $('tiroir')?.addEventListener('click', e => {
   if (!e.target.closest('button') || !$('tiroir').matches(':popover-open')) return;
   $('tiroir').hidePopover();
@@ -1209,9 +1210,10 @@ function compterFichiers(id) {
         if (!jeton()) return;
         comptes[id] = n;
         garder('comptes', comptes);
+        if (!id) peindreTotal();
         boutonsCompte(id).forEach(b => peindreCompte(b, id));
       } catch (e) {
-        if (e instanceof Expiree) { if (boutonsCompte(id).length) erreur(e); return; }
+        if (e instanceof Expiree) { if (id && boutonsCompte(id).length) erreur(e); return; }
         if (++echecs < 4) { await pause(PAUSE * echecs); suivi.encore = true; continue; }
         // Un ancien zéro n'est plus sûr : on pourrait supprimer le domaine en s'y fiant.
         if (comptes[id] === 0) delete comptes[id];
@@ -1223,6 +1225,16 @@ function compterFichiers(id) {
   });
 }
 
+/** Total de toute la boîte, à côté de « Pièces jointes » dans le menu. */
+function compterTout() {
+  peindreTotal();
+  if (jeton()) compterFichiers('');
+}
+function peindreTotal() {
+  const n = comptes[''];
+  $('total-fichiers')?.replaceChildren(n === undefined ? '' : n.toLocaleString('fr-FR'));
+}
+
 async function totalFichiers(id) {
   await reglagesLus; // ils contiennent le comptage de la nuit
   const ids = await identifiants('has:attachment -in:drafts', id);
@@ -1231,6 +1243,7 @@ async function totalFichiers(id) {
     // Prioritaire tant que le domaine est à l'écran, en fond sinon.
     const rang = boutonsCompte(id).length ? 'compte' : true;
     await Promise.all(reste.splice(0, 5).map(async m => {
+      if (fichiersParMail[m] !== undefined) return; // lu entre-temps par un autre comptage
       try { fichiersParMail[m] = parties((await lireStructure(m, rang)).payload).filter(p => jointe(p) && !estLogo(p)).length; } catch (e) {
         if (e.code !== 404) throw e; // supprimé entre-temps : il ne compte plus
       }
