@@ -229,3 +229,4 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 @keyframes tour { to { transform:rotate(360deg); } }
 @media (min-width:761px) { #tirer { display:none; } }
 @media (prefers-reduced-motion:reduce) { .tourne-rond .fleche { animation-duration:4s; } }
+.etoile-favori { flex:none; color:var(--jaune); font-size:14px; }

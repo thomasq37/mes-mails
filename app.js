@@ -414,6 +414,7 @@ function dessinerDossiers(colonnes) {
     const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
       'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
       pastille(d), nomDomaine(d),
+      d.nonLus && d.domaine && favoris.has(d.nom) ? el('span', { className: 'etoile-favori', role: 'img', 'aria-label': 'Favori', textContent: '★' }) : '',
       d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
       el('span', { className: 'petit', textContent: d.total }));
     return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true, () => nommerDomaine(d)) : ligne;
@@ -431,10 +432,11 @@ function dessinerDossiers(colonnes) {
       el('span', { className: 'nom' }, el('span', { textContent: 'Chercher « ' + recherche.value.trim() + ' » dans les mails' }))) : '');
     const ok = domaines.liste.filter(d => (d.nom + ' ' + surnom(d)).toLowerCase().includes(mot))
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
-    const preferes = ok.filter(d => favoris.has(d.nom)), autres = ok.filter(d => !favoris.has(d.nom));
-    const nonLus = autres.filter(d => d.nonLus), lus = autres.filter(d => !d.nonLus);
-    liste.replaceChildren(...(preferes.length ? [el('h2', { className: 'h-favoris', textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
-      ...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
+    // Un favori avec des non lus monte dans le premier groupe, en tête et avec son étoile.
+    const nonLus = ok.filter(d => d.nonLus).sort((a, b) => favoris.has(b.nom) - favoris.has(a.nom));
+    const preferes = ok.filter(d => !d.nonLus && favoris.has(d.nom)), lus = ok.filter(d => !d.nonLus && !favoris.has(d.nom));
+    liste.replaceChildren(...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
+      ...(preferes.length ? [el('h2', { className: 'h-favoris', textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
       ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
   };
   recherche.oninput = dessiner;
