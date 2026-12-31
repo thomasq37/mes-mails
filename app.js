@@ -838,7 +838,8 @@ function ouvrirReponse(place, m, tous, original) {
 }
 
 function nouveauMail(colonnes) {
-  const lecture = colonnes.lastChild, place = el('div');
+  const lecture = colonnes.lastChild, place = el('div'), hauteur = scrollY;
+  const avant = colonnes.classList.contains('ouvert') ? listeOuverte : null; // liste affichée à côté, sur ordinateur
   lecture.dataset.mode = 'ecrire';
   lecture.tour = (lecture.tour || 0) + 1;
   listeOuverte = dossier = null;
@@ -848,11 +849,22 @@ function nouveauMail(colonnes) {
     el('button', { className: 'retour contour', textContent: 'Mails', 'aria-label': 'Mails : retour à la liste', onclick: () => colonnes.classList.remove('ouvert') }),
     el('h1', { textContent: 'Nouveau mail' })), place);
   lecture.scrollTop = 0;
-  formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '' });
+  // Mail envoyé ou abandonné : retour là où l'on était, sauf si l'on est déjà parti ailleurs.
+  const fini = () => {
+    if (!place.isConnected) return;
+    delete lecture.dataset.mode;
+    colonnes.classList.remove('ouvert');
+    lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
+    if (domaines) dessinerDossiers(colonnes);
+    scrollTo(0, hauteur);
+    const d = avant && (avant.d.q ? avant.d : domaines && [...domaines.fixes, ...domaines.liste].find(x => x.id === avant.d.id));
+    if (d) ouvrirListe(colonnes, d, avant.jetons);
+  };
+  formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '', fini });
 }
 
 /** Écriture d'un mail. Le texte survit à une reconnexion, pas les fichiers. */
-function formulaire(place, { cle, m, a, cc, objet, citation }) {
+function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
   const garde = brouillon(cle), champ = (nom, valeur) => el('input', { value: valeur, 'aria-label': nom });
   const adresses = (nom, liste) => Object.assign(champ(nom, liste.join(', ')), { autocapitalize: 'off', spellcheck: false, inputMode: 'email' });
   const pour = adresses('Destinataires', a), copie = adresses('Copie', cc), sujet = champ('Objet', objet);
@@ -892,7 +904,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
   const annuler = el('button', { textContent: 'Abandonner', onclick: () => {
     if (!vide() && !confirm('Abandonner ce mail ?')) return;
     fermer();
-    place.replaceChildren(m ? '' : el('p', { className: 'petit', textContent: 'Mail abandonné.' }));
+    if (fini) { fini(); dire('Mail abandonné.'); } else place.replaceChildren();
   } });
   const envoyer = el('button', { className: 'fort', textContent: 'Envoyer', onclick: async () => {
     const vers = listeAdresses(pour.value), enCopie = listeAdresses(copie.value);
@@ -910,10 +922,11 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
       noterContacts([...vers, ...enCopie].filter(x => !estMoi(x)).map(x => ({ nom: '', adresse: x })));
       garderContacts();
       fermer();
-      place.replaceChildren(el('p', { className: 'petit', textContent: (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie].join(', ') + '.' }));
-      dire(m ? 'Réponse envoyée.' : 'Mail envoyé.');
       const env = domaines?.fixes.find(d => d.id === 'SENT');
       if (env) env.total++;
+      const bilan = (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie].join(', ') + '.';
+      if (fini) fini(); else place.replaceChildren(el('p', { className: 'petit', textContent: bilan }));
+      dire(fini ? bilan : 'Réponse envoyée.');
     } catch (e) {
       if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : 'nouveau'); // y revenir après la reconnexion
       erreur(e);
