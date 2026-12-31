@@ -252,11 +252,19 @@ function boutonFavori(d) {
   return b;
 }
 
+/** Rond de couleur devant un domaine : toujours la même pour un même nom. Simple décor, le nom reste écrit. */
+function pastille(d) {
+  if (!d.domaine) return el('span', { className: 'pastille fixe ' + (FIXES[d.id] ? d.id.toLowerCase() : 'anciens'), 'aria-hidden': 'true' });
+  let n = 0;
+  for (const c of d.nom) n = (n * 31 + c.codePointAt(0)) % 9973;
+  return el('span', { className: 'pastille t' + n % 8, 'data-lettre': (d.nom.match(/[\p{L}\p{N}]/u) || ['#'])[0].toUpperCase(), 'aria-hidden': 'true' });
+}
+
 function dessinerDossiers(colonnes) {
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
   const bouton = d => el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
     'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
-    el('span', { className: 'nom', textContent: d.titre }),
+    pastille(d), el('span', { className: 'nom', textContent: d.titre }),
     d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
     el('span', { className: 'petit', textContent: d.total }));
   const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
@@ -267,7 +275,7 @@ function dessinerDossiers(colonnes) {
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
     const preferes = ok.filter(d => favoris.has(d.nom)), autres = ok.filter(d => !favoris.has(d.nom));
     const nonLus = autres.filter(d => d.nonLus), lus = autres.filter(d => !d.nonLus);
-    liste.replaceChildren(...(preferes.length ? [el('h2', { textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
+    liste.replaceChildren(...(preferes.length ? [el('h2', { className: 'h-favoris', textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
       ...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
       ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
   };
@@ -309,7 +317,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', { textContent: d.titre }), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine ? boutonFavori(d) : '',
-      d.id ? el('button', { textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
+      d.id ? el('button', { className: 'violet', textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
@@ -425,7 +433,7 @@ function glissable(ligne, m) {
 
 function boutonToutLu(colonnes, d, revenir) {
   const lecture = colonnes.lastChild;
-  const b = el('button', { textContent: 'Tout marquer comme lu', onclick: async () => {
+  const b = el('button', { className: 'vert', textContent: 'Tout marquer comme lu', onclick: async () => {
     const tour = lecture.tour;
     b.disabled = true;
     try {
@@ -447,7 +455,7 @@ function boutonToutLu(colonnes, d, revenir) {
 
 function boutonSupprimer(d) {
   const boite = el('div', { className: 'actions' });
-  const debut = el('button', { className: 'discret danger', textContent: 'Supprimer tout' });
+  const debut = el('button', { className: 'danger', textContent: 'Supprimer tout' });
   const non = el('button', { textContent: 'Annuler', onclick: () => boite.replaceChildren(debut) });
   const oui = el('button', { className: 'danger confirmer', textContent: 'Mettre ' + nb(d.total, 'mail') + ' à la corbeille', onclick: async () => {
     oui.disabled = non.disabled = true;
@@ -642,7 +650,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation }) {
   } });
   place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', avecSuggestions(pour)), el('label', {}, 'Copie', avecSuggestions(copie)), el('label', {}, 'Objet', sujet), texte, joints,
     citation ? el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine') : '',
-    el('div', { className: 'actions' }, envoyer, el('button', { textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
+    el('div', { className: 'actions' }, envoyer, el('button', { className: 'violet', textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
   if (garde.fichiers?.length && !fichiers.length) dire('Ajoutez de nouveau vos fichiers : ' + garde.fichiers.join(', '));
   if (fichiers.length) montrer();
   (m || pour.value ? texte : pour).focus();
@@ -811,7 +819,7 @@ async function vueNewsletters(haut) {
     const actions = el('div', { className: 'actions' });
     const petit = el('div', { className: 'petit', textContent: [x.nom ? x.adresse : '', x.mails ? nb(x.mails, 'mail') : '',
       x.date ? 'dernier le ' + date(x.date * 1000) : '', x.demande ? 'choix du ' + x.demande.split('-').reverse().join('/') : ''].filter(Boolean).join(' · ') });
-    const types = { garder: ['Garder', '', 'gardee', 'Gardée'], quitter: ['Se désabonner', 'fort', 'a_quitter', 'Désabonnement au prochain ménage'],
+    const types = { garder: ['Garder', 'vert', 'gardee', 'Gardée'], quitter: ['Se désabonner', 'danger', 'a_quitter', 'Désabonnement au prochain ménage'],
       revoir: ['Changer d’avis', 'discret', '', 'Remise à décider'] };
     const proposer = () => actions.replaceChildren(...boutons.map(b => el('button', { textContent: types[b][0], className: types[b][1], onclick: () => {
       choisir(x.adresse, types[b][2]);
