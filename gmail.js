@@ -259,7 +259,7 @@ const lireBase64 = fichier => new Promise((ok, non) => {
 const lignes76 = t => t.replace(/.{76}/g, '$&\r\n');
 
 /** Envoie un mail ; m est le mail auquel on répond, s'il y en a un. */
-async function envoyerMail({ m, a, cc, objet, texte, fichiers }) {
+async function envoyerMail({ m, a, cc, objet, texte, html, fichiers }) {
   const propre = t => t.replace(/[\r\n]+\s*/g, ' ').trim();
   const ref = m ? propre(entete(m, 'message-id')) : '';
   const moi = localStorage.getItem('adresse'), nom = propre(await nomExpediteur());
@@ -270,8 +270,12 @@ async function envoyerMail({ m, a, cc, objet, texte, fichiers }) {
     'Subject: ' + enteteCode(propre(objet)),
     ...(ref ? ['In-Reply-To: ' + ref, 'References: ' + (entete(m, 'references').split(/\s+/).filter(Boolean).slice(-10).join('\r\n ') + '\r\n ' + ref).trim()] : []),
     'MIME-Version: 1.0'];
-  const corps = ['Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
-    lignes76(base64(texte.replace(/\r?\n/g, '\r\n')))].join('\r\n');
+  const partie = (type, t) => ['Content-Type: ' + type + '; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
+    lignes76(base64(t.replace(/\r?\n/g, '\r\n')))].join('\r\n');
+  // Avec une version mise en forme : le lecteur de mail choisit, le texte seul servant de secours.
+  const choix = 'choix-' + crypto.randomUUID();
+  const corps = !html ? partie('text/plain', texte) : ['Content-Type: multipart/alternative; boundary="' + choix + '"', '',
+    '--' + choix, partie('text/plain', texte), '--' + choix, partie('text/html', html), '--' + choix + '--', ''].join('\r\n');
   const mail = [entetes.join('\r\n') + '\r\n'];
   if (!fichiers.length) mail.push(corps);
   else {

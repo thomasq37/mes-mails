@@ -833,8 +833,20 @@ const brouillon = cle => { try { return JSON.parse(sessionStorage.getItem(cle)) 
 function ouvrirReponse(place, m, tous, original) {
   const { a, cc } = destinataires(m, tous), objet = entete(m, 'subject').trim(), de = personne(entete(m, 'from'));
   formulaire(place, { cle: 'reponse ' + m.id, m, a, cc, objet: /^re\s*:/i.test(objet) ? objet : 'Re: ' + objet,
-    citation: original && '\n\nLe ' + date(m.internalDate, true) + ', ' + (de.nom || de.adresse) + ' a écrit :\n' +
-      original.slice(0, 50000).split('\n').map(l => '> ' + l.trimEnd()).join('\n') });
+    citation: original && { intro: 'Le ' + date(m.internalDate, true) + ', ' + (de.nom || de.adresse) + ' a écrit :', lignes: original.slice(0, 50000).split('\n').map(l => l.trimEnd()) } });
+}
+
+const enHtml = lignes => lignes.map(l => echapper(l).replace(/ {2}/g, ' &nbsp;')).join('<br>\n');
+
+/** Mail recopié, comme le fait Gmail : un trait gris sur le côté, et des traits emboîtés pour les échanges plus anciens. */
+function citationHtml(lignes, niveau = 1) {
+  const morceaux = [];
+  for (const l of lignes) {
+    const cite = niveau < 20 && /^>/.test(l), dernier = morceaux.at(-1), t = cite ? l.replace(/^> ?/, '') : l;
+    if (dernier?.cite === cite) dernier.lignes.push(t); else morceaux.push({ cite, lignes: [t] });
+  }
+  return '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">' +
+    morceaux.map(x => x.cite ? citationHtml(x.lignes, niveau + 1) : '<div>' + enHtml(x.lignes) + '</div>').join('\n') + '</blockquote>';
 }
 
 function nouveauMail(colonnes) {
@@ -917,8 +929,11 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     champs.forEach(x => x.disabled = true);
     envoyer.textContent = 'Envoi…';
     try {
+      const ecrit = texte.value.trimEnd(), cite = citation && citer.checked;
       await envoyerMail({ m, a: vers, cc: enCopie, objet: sujet.value, fichiers,
-        texte: texte.value.trimEnd() + (citation && citer.checked ? citation : '') });
+        texte: ecrit + (cite ? '\n\n' + citation.intro + '\n' + citation.lignes.map(l => '> ' + l).join('\n') : ''),
+        html: cite && '<div dir="ltr">' + enHtml(ecrit.split('\n')) + '</div><br>\n<div class="gmail_quote"><div dir="ltr" class="gmail_attr">' + echapper(citation.intro) + '<br></div>\n' +
+          citationHtml(citation.lignes) + '</div>' });
       noterContacts([...vers, ...enCopie].filter(x => !estMoi(x)).map(x => ({ nom: '', adresse: x })));
       garderContacts();
       fermer();
@@ -935,7 +950,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     }
   } });
   place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', avecSuggestions(pour)), el('label', {}, 'Copie', avecSuggestions(copie)), el('label', {}, 'Objet', sujet), texte, joints,
-    citation ? el('label', { className: 'petit case' }, citer, ' Joindre le message d’origine') : '',
+    citation ? el('label', { className: 'petit case' }, citer, ' Recopier le mail reçu sous ma réponse') : '',
     el('div', { className: 'actions' }, envoyer, el('button', { className: 'violet', textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
   if (garde.fichiers?.length && !fichiers.length) dire('Ajoutez de nouveau vos fichiers : ' + garde.fichiers.join(', '));
   if (fichiers.length) montrer();
