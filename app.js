@@ -192,7 +192,8 @@ document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
 });
 
 // ---------- Mails ----------
-const FIXES = { INBOX: 'Non classés', SENT: 'Envoyés' };
+const FIXES = { INBOX: 'Non classés', SENT: 'Envoyés', DRAFT: 'Brouillons' };
+const SANS_NON_LUS = ['SENT', 'DRAFT'];
 
 /** Expéditeurs d'Anciens : un libellé chacun, posé chaque nuit par le ménage. */
 async function lireAnciens(progres, changes) {
@@ -267,11 +268,11 @@ async function lireDomaines(progres, changes) {
     try { d = await gmail('labels/' + l.id); } catch (e) { if (e.code !== 404) throw e; }
     progres(++faits, voulus.length);
     return { id: l.id, nom: l.name.replace('Domaines/', ''), titre: FIXES[l.id] || l.name.replace('Domaines/', ''),
-      domaine: l.name.startsWith('Domaines/'), nonLus: l.id === 'SENT' ? 0 : d.messagesUnread || 0, total: d.messagesTotal || 0 };
+      domaine: l.name.startsWith('Domaines/'), nonLus: SANS_NON_LUS.includes(l.id) ? 0 : d.messagesUnread || 0, total: d.messagesTotal || 0 };
   }));
   vides = new Set(details.map((d, i) => !d || !d.total ? voulus[i].id : '').filter(Boolean));
   const lus = details.filter(Boolean);
-  domaines = { fixes: lus.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || a.id.localeCompare(b.id)),
+  domaines = { fixes: lus.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || Object.keys(FIXES).indexOf(a.id) - Object.keys(FIXES).indexOf(b.id)),
     liste: lus.filter(d => d.domaine && d.total) };
   if (anciens && (changes || dansAnciens)) await lireAnciens(() => {}, changes); else anciens = null;
 }
@@ -494,7 +495,7 @@ function pastille(d) {
 
 /** Sur téléphone, Non classés, Envoyés et Anciens sont dans le menu plutôt qu'en tête de liste. */
 function dessinerRangements() {
-  $('rangements')?.replaceChildren(...[['INBOX', FIXES.INBOX], ['SENT', FIXES.SENT], ['anciens', 'Anciens']].map(([cle, titre]) => {
+  $('rangements')?.replaceChildren(...[['INBOX', FIXES.INBOX], ['SENT', FIXES.SENT], ['DRAFT', FIXES.DRAFT], ['anciens', 'Anciens']].map(([cle, titre]) => {
     const connu = domaines?.fixes.find(d => d.titre === titre);
     return el('button', { className: cle.toLowerCase(), onclick: essayer(async () => {
       if (vue !== 'mails' || !domaines || !zone.querySelector('.dossiers input')) {
@@ -576,9 +577,9 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     if (tour !== lecture.tour || (discret && lecture.querySelector('.glisse.ouverte, .glisse.bouge'))) return; // un autre dossier a été ouvert entre-temps
     const revenir = () => ouvrirListe(colonnes, d, jetons);
     const lignes = mails.filter(m => !supprimes.has(m.id)).map(m => {
-      const envoye = (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
+      const aFinir = (m.labelIds || []).includes('DRAFT'), envoye = aFinir || (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
       const ligne = el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
-        el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué') }),
+        el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (aFinir && d.id !== 'DRAFT' ? 'Brouillon ' : '') + (aFinir && !de.adresse ? 'sans destinataire' : (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué')) }),
         el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
@@ -588,7 +589,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine && !d.ancien ? boutonFavori(d) : '',
-      d.id ? boutonFichiers(d) : '',
+      d.id && d.id !== 'DRAFT' ? boutonFichiers(d) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
@@ -610,7 +611,7 @@ function ajusterCompteurs(m, sens) {
   if (!domaines) return;
   tousDossiers().filter(d => (m.labelIds || []).includes(d.id)).forEach(d => {
     d.total = Math.max(0, d.total + sens);
-    if (d.id !== 'SENT' && m.labelIds.includes('UNREAD')) d.nonLus = Math.max(0, d.nonLus + sens);
+    if (!SANS_NON_LUS.includes(d.id) && m.labelIds.includes('UNREAD')) d.nonLus = Math.max(0, d.nonLus + sens);
   });
   const colonnes = zone.querySelector('.colonnes');
   if (vue === 'mails' && colonnes?.querySelector('.dossiers input')) dessinerDossiers(colonnes);
@@ -739,7 +740,7 @@ function boutonToutLu(colonnes, d, revenir) {
       majBulle();
       d.nonLus = 0;
       // Un même mail peut aussi compter dans la boîte de réception ou Anciens.
-      await Promise.all((domaines?.fixes || []).filter(f => f !== d && f.id !== 'SENT').map(async f => {
+      await Promise.all((domaines?.fixes || []).filter(f => f !== d && !SANS_NON_LUS.includes(f.id)).map(async f => {
         f.nonLus = (await gmail('labels/' + f.id)).messagesUnread || 0;
       }));
       dire(nb(ids.length, 'mail') + (ids.length > 1 ? ' marqués comme lus.' : ' marqué comme lu.'));
@@ -880,6 +881,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   lecture.dataset.mail = id;
   lecture.replaceChildren(attendre());
   const m = await gmail('messages/' + id + '?format=full');
+  if ((m.labelIds || []).includes('DRAFT')) return tour === lecture.tour ? ouvrirBrouillon(colonnes, m, revenir, retour) : undefined;
   const tout = parties(m.payload), corps = tout.filter(p => !jointe(p));
   const p = corps.find(x => x.mimeType === 'text/html') || corps.find(x => x.mimeType === 'text/plain');
   let page = p ? decoderTexte(await donnees(id, p), /charset="?([^";\s]+)/i.exec(entete(p, 'content-type'))?.[1] || '') : '';
@@ -946,6 +948,70 @@ function texteHtml(html) {
   return d.body.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** Texte à modifier d'un brouillon : garde les lignes, et l'adresse des liens. */
+function texteBrouillon(racine) {
+  let t = '';
+  const ligne = () => { if (t && !t.endsWith('\n')) t += '\n'; };
+  const lire = n => {
+    if (n.nodeType === 3) {
+      const x = n.data.replace(/[ \t\r\n]+/g, ' ');
+      t += (!t || t.endsWith('\n')) ? x.replace(/^ /, '') : x;
+      return;
+    }
+    if (n.nodeType !== 1 || /^(style|script|title|head)$/i.test(n.tagName)) return;
+    if (n.tagName === 'BR') { t += '\n'; return; }
+    const bloc = /^(p|div|tr|li|ul|ol|table|h[1-6]|blockquote|pre)$/i.test(n.tagName);
+    if (bloc) ligne();
+    if (n.tagName === 'LI') t += '- ';
+    if (n.tagName === 'PRE') t += n.textContent; else n.childNodes.forEach(lire);
+    const lien = n.tagName === 'A' ? (n.getAttribute('href') || '').replace(/^mailto:/i, '') : '';
+    if (lien && !n.textContent.includes(lien)) t += ' (' + lien + ')';
+    if (bloc) ligne();
+  };
+  lire(racine);
+  return t.replace(/\u00a0/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+/** Reprend un brouillon : texte, fichiers et citation reviennent dans le formulaire. */
+async function ouvrirBrouillon(colonnes, m, revenir, retour) {
+  const lecture = colonnes.lastChild, tour = lecture.tour, tout = parties(m.payload), place = el('div', { style: 'margin-top:10px' });
+  const moi = personne(entete(m, 'from')).adresse;
+  const sortie = (...suite) => lecture.replaceChildren(el('div', { className: 'barre' }, el('button', { className: 'contour', textContent: retour, onclick: revenir }),
+    el('button', { className: 'danger', textContent: 'Supprimer', onclick: e => {
+      e.target.disabled = true;
+      supprimerMail(m).then(ok => { if (ok) { sessionStorage.removeItem('brouillon ' + m.id); revenir(); } else e.target.disabled = false; });
+    } })), el('h1', { textContent: 'Brouillon' }), ...suite);
+  // Mail joint tel quel, ou autre adresse d'envoi : le reprendre ici en perdrait une partie.
+  if (tout.some(p => p.mimeType === 'message/rfc822') || (moi && !estMoi(moi))) {
+    return sortie(el('p', { textContent: 'L’app ne sait pas reprendre ce brouillon en entier. Terminez-le dans Gmail.' }),
+      el('a', { className: 'bouton', href: 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(localStorage.getItem('adresse')) + '#drafts', target: '_blank', rel: 'noreferrer', textContent: 'Ouvrir dans Gmail' }));
+  }
+  const corps = tout.filter(p => !jointe(p)), h = corps.find(x => x.mimeType === 'text/html'), p = h || corps.find(x => x.mimeType === 'text/plain');
+  const lu = p ? decoderTexte(await donnees(m.id, p), /charset="?([^";\s]+)/i.exec(entete(p, 'content-type'))?.[1] || '') : '';
+  const [id, fichiers] = await Promise.all([idBrouillon(m.id), Promise.all(tout.filter(jointe).map(async f =>
+    new File([octets(await donnees(m.id, f))], f.filename || 'fichier', { type: f.mimeType })))]);
+  if (tour !== lecture.tour) return;
+  let texte = lu.replace(/\r\n/g, '\n').trimEnd(), original, citation;
+  if (h) {
+    const d = new DOMParser().parseFromString(lu, 'text/html'), q = d.querySelector('.gmail_quote_container, .gmail_quote');
+    if (q) {
+      q.remove();
+      q.querySelectorAll('img[src^="cid:"]').forEach(x => x.remove()); // image du mail d'origine, absente ici
+      citation = { html: q.outerHTML, texte: texteBrouillon(q) };
+    }
+    texte = texteBrouillon(d.body);
+    if (!d.querySelector('img[src^="cid:"]')) original = { texte, html: d.body.innerHTML }; // mise en forme gardée si le texte n'est pas touché
+  }
+  const adresses = nom => listeAdresses(entete(m, nom)), reponse = entete(m, 'in-reply-to');
+  lecture.dataset.mode = 'ecrire';
+  sortie(place);
+  place.fichiers = fichiers;
+  formulaire(place, { cle: 'brouillon ' + m.id, a: adresses('to'), cc: adresses('cc'), cci: adresses('bcc'), objet: entete(m, 'subject'), citation,
+    brouillon: { id, mail: m.id, texte, original, suite: { fil: m.threadId, reponse, references: entete(m, 'references') } },
+    fini: () => { if (place.isConnected) revenir(); } });
+  lecture.scrollTop = 0;
+}
+
 const MAX_FICHIERS = 18e6; // 25 Mo une fois encodés, la limite de Gmail
 const brouillon = cle => { try { return JSON.parse(sessionStorage.getItem(cle)) || {}; } catch (e) { return {}; } };
 
@@ -995,19 +1061,21 @@ function nouveauMail(colonnes) {
 }
 
 /** Écriture d'un mail. Le texte survit à une reconnexion, pas les fichiers. */
-function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
+function formulaire(place, { cle, m, a, cc, cci = [], objet, citation, brouillon: repris, fini }) {
   const garde = brouillon(cle), champ = (nom, valeur) => el('input', { value: valeur, 'aria-label': nom });
   const adresses = (nom, liste) => Object.assign(champ(nom, liste.join(', ')), { autocapitalize: 'off', spellcheck: false, inputMode: 'email' });
-  const pour = adresses('Destinataires', a), copie = adresses('Copie', cc), sujet = champ('Objet', objet);
-  if (!m) { pour.value = garde.pour || ''; copie.value = garde.copie || ''; sujet.value = garde.sujet || ''; }
-  const texte = el('textarea', { rows: m ? 8 : 12, value: garde.texte || '', placeholder: m ? 'Votre réponse' : 'Votre message', 'aria-label': m ? 'Votre réponse' : 'Votre message' });
+  const pour = adresses('Destinataires', a), copie = adresses('Copie', cc), sujet = champ('Objet', objet), cachee = cci.length ? adresses('Copie cachée', cci) : null;
+  if (!m && (!repris || garde.sujet !== undefined)) { pour.value = garde.pour || ''; copie.value = garde.copie || ''; sujet.value = garde.sujet || ''; }
+  if (cachee && garde.cachee !== undefined) cachee.value = garde.cachee;
+  const texte = el('textarea', { rows: m ? 8 : 12, value: garde.texte ?? repris?.texte ?? '', placeholder: m ? 'Votre réponse' : 'Votre message', 'aria-label': m ? 'Votre réponse' : 'Votre message' });
   const citer = el('input', { type: 'checkbox', checked: true });
   let fichiers = place.fichiers || []; // gardés en passant de « Répondre » à « Répondre à tous »
   const vide = () => !texte.value.trim() && !fichiers.length;
-  const garder = () => vide() && (m || !(pour.value + copie.value + sujet.value).trim()) ? sessionStorage.removeItem(cle)
+  const garder = () => !repris && vide() && (m || !(pour.value + copie.value + sujet.value).trim()) ? sessionStorage.removeItem(cle)
     : sessionStorage.setItem(cle, JSON.stringify({ texte: texte.value, fichiers: fichiers.map(f => f.name),
-      ...(m ? {} : { pour: pour.value, copie: copie.value, sujet: sujet.value }) }));
-  [texte, pour, copie, sujet].forEach(x => x.oninput = garder);
+      ...(m ? {} : { pour: pour.value, copie: copie.value, sujet: sujet.value, ...(cachee ? { cachee: cachee.value } : {}) }) }));
+  let change = !!repris && garde.texte !== undefined;
+  [texte, pour, copie, sujet, cachee].forEach(x => { if (x) x.oninput = () => { change = true; garder(); }; });
 
   const joints = el('div'), choix = el('input', { type: 'file', multiple: true, hidden: true, 'aria-label': 'Fichiers à joindre', onchange: () => {
     ajouter([...choix.files]);
@@ -1017,6 +1085,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     const total = [...fichiers, ...nouveaux].reduce((n, f) => n + f.size, 0);
     if (total > MAX_FICHIERS) return dire('Trop lourd (' + poids(total) + ') : Gmail accepte environ 18 Mo de fichiers par mail.');
     fichiers = [...fichiers, ...nouveaux];
+    change = true;
     montrer();
   };
   const montrer = () => {
@@ -1024,7 +1093,7 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     joints.className = fichiers.length ? 'liste' : '';
     joints.replaceChildren(...fichiers.map(f => el('div', { className: 'ligne' }, el('div', {}, el('strong', { textContent: f.name }),
       el('div', { className: 'petit', textContent: poids(f.size) })),
-      el('button', { className: 'discret', textContent: 'Retirer', 'aria-label': 'Retirer ' + f.name, onclick: () => { fichiers = fichiers.filter(x => x !== f); montrer(); } }))));
+      el('button', { className: 'discret', textContent: 'Retirer', 'aria-label': 'Retirer ' + f.name, onclick: () => { fichiers = fichiers.filter(x => x !== f); change = true; montrer(); } }))));
     garder();
   };
 
@@ -1032,15 +1101,47 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     sessionStorage.removeItem(cle);
     place.fichiers = [];
   };
-  const annuler = el('button', { textContent: 'Abandonner', onclick: () => {
-    if (!vide() && !confirm('Abandonner ce mail ?')) return;
+  const annuler = el('button', { textContent: repris ? 'Fermer' : 'Abandonner', onclick: () => {
+    if (repris ? change && !confirm('Fermer sans enregistrer vos changements ?') : !vide() && !confirm('Abandonner ce mail ?')) return;
     fermer();
-    if (fini) { fini(); dire('Mail abandonné.'); } else place.replaceChildren();
+    if (fini) { fini(); if (!repris) dire('Mail abandonné.'); } else place.replaceChildren();
+  } });
+  const lireAdresses = () => {
+    const [vers, enCopie, enCache] = [pour, copie, cachee].map(x => x ? listeAdresses(x.value) : []);
+    const faux = [...vers, ...enCopie, ...enCache].find(x => !adresseValide(x));
+    if (faux) { dire('Adresse incorrecte : ' + faux); return null; }
+    return { vers, enCopie, enCache };
+  };
+  const composer = ({ vers, enCopie, enCache }) => {
+    const ecrit = texte.value.trimEnd(), cite = citation && citer.checked, intact = repris?.original && ecrit === repris.original.texte.trimEnd();
+    const dessus = intact ? repris.original.html : '<div dir="ltr">' + enHtml(ecrit.split('\n')) + '</div>';
+    return { m, suite: repris?.suite, a: vers, cc: enCopie, cci: enCache, objet: sujet.value, fichiers,
+      texte: ecrit + (!cite ? '' : citation.html ? '\n\n' + citation.texte : '\n\n' + citation.intro + '\n' + citation.lignes.map(l => '> ' + l).join('\n')),
+      html: !cite ? intact && dessus : dessus + '<br>\n' + (citation.html || '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">' + echapper(citation.intro) + '<br></div>\n' +
+        citationHtml(citation.lignes) + '</div>') };
+  };
+  const enregistrerIci = el('button', { textContent: repris ? 'Enregistrer' : 'Garder en brouillon', onclick: async () => {
+    const qui = lireAdresses();
+    if (!qui) return;
+    if (!repris && vide() && !sujet.value.trim()) return dire('Votre mail est vide.');
+    const champs = [...place.querySelectorAll('button,input,textarea')];
+    champs.forEach(x => x.disabled = true);
+    try {
+      await enregistrerBrouillon(repris?.id, composer(qui));
+      fermer();
+      if (fini) fini(); else place.replaceChildren();
+      dire('Enregistré dans Brouillons.');
+      setTimeout(verifier, 1500);
+    } catch (e) {
+      if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : repris ? repris.mail : 'nouveau');
+      erreur(e);
+      champs.forEach(x => x.disabled = false);
+    }
   } });
   const envoyer = el('button', { className: 'fort', textContent: 'Envoyer', onclick: async () => {
-    const vers = listeAdresses(pour.value), enCopie = listeAdresses(copie.value);
-    const faux = [...vers, ...enCopie].find(x => !adresseValide(x));
-    if (faux) return dire('Adresse incorrecte : ' + faux);
+    const qui = lireAdresses();
+    if (!qui) return;
+    const { vers, enCopie, enCache } = qui;
     if (!vers.length) return dire('Ajoutez un destinataire.');
     if (vide()) return dire('Votre mail est vide.');
     if (!sujet.value.trim() && !confirm('Envoyer sans objet ?')) return;
@@ -1048,31 +1149,37 @@ function formulaire(place, { cle, m, a, cc, objet, citation, fini }) {
     champs.forEach(x => x.disabled = true);
     envoyer.textContent = 'Envoi…';
     try {
-      const ecrit = texte.value.trimEnd(), cite = citation && citer.checked;
-      await envoyerMail({ m, a: vers, cc: enCopie, objet: sujet.value, fichiers,
-        texte: ecrit + (cite ? '\n\n' + citation.intro + '\n' + citation.lignes.map(l => '> ' + l).join('\n') : ''),
-        html: cite && '<div dir="ltr">' + enHtml(ecrit.split('\n')) + '</div><br>\n<div class="gmail_quote"><div dir="ltr" class="gmail_attr">' + echapper(citation.intro) + '<br></div>\n' +
-          citationHtml(citation.lignes) + '</div>' });
+      await envoyerMail(composer(qui));
+      let reste = '';
+      if (repris) {
+        supprimes.add(repris.mail); // la liste de Gmail peut encore le montrer quelques secondes
+        try { await gmail('drafts/' + repris.id, null, 'DELETE'); } catch (e) {
+          if (e.code !== 404) { supprimes.delete(repris.mail); reste = ' Le brouillon est resté dans Brouillons.'; } // le mail, lui, est parti
+        }
+      }
       noterContacts([...vers, ...enCopie].filter(x => !estMoi(x)).map(x => ({ nom: '', adresse: x })));
       garderContacts();
       fermer();
       const env = domaines?.fixes.find(d => d.id === 'SENT');
       if (env) env.total++;
-      const bilan = (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie].join(', ') + '.';
+      const bilan = (m ? 'Réponse envoyée à ' : 'Mail envoyé à ') + [...vers, ...enCopie, ...enCache].join(', ') + '.' + reste;
       if (fini) fini(); else place.replaceChildren(el('p', { className: 'petit', textContent: bilan }));
       dire(fini ? bilan : 'Réponse envoyée.');
+      if (repris) setTimeout(verifier, 1500);
     } catch (e) {
-      if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : 'nouveau'); // y revenir après la reconnexion
+      if (e instanceof Expiree) sessionStorage.setItem('mail', m ? m.id : repris ? repris.mail : 'nouveau'); // y revenir après la reconnexion
       erreur(e);
       champs.forEach(x => x.disabled = false);
       envoyer.textContent = 'Envoyer';
     }
   } });
-  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', avecSuggestions(pour)), el('label', {}, 'Copie', avecSuggestions(copie)), el('label', {}, 'Objet', sujet), texte, joints,
-    citation ? el('label', { className: 'petit case' }, citer, ' Recopier le mail reçu sous ma réponse') : '',
-    el('div', { className: 'actions' }, envoyer, el('button', { className: 'violet', textContent: 'Joindre un fichier', onclick: () => choix.click() }), annuler, choix)));
-  if (garde.fichiers?.length && !fichiers.length) dire('Ajoutez de nouveau vos fichiers : ' + garde.fichiers.join(', '));
+  place.replaceChildren(el('div', { className: 'ecrire' }, el('label', {}, 'À', avecSuggestions(pour)), el('label', {}, 'Copie', avecSuggestions(copie)), cachee ? el('label', {}, 'Cachée', avecSuggestions(cachee)) : '', el('label', {}, 'Objet', sujet), texte, joints,
+    citation ? el('label', { className: 'petit case' }, citer, repris ? ' Garder le mail cité sous mon texte' : ' Recopier le mail reçu sous ma réponse') : '',
+    el('div', { className: 'actions' }, envoyer, el('button', { className: 'violet', textContent: 'Joindre un fichier', onclick: () => choix.click() }), enregistrerIci, annuler, choix)));
+  const perdus = (garde.fichiers || []).filter(n => !fichiers.some(f => f.name === n));
+  if (perdus.length) dire('Ajoutez de nouveau vos fichiers : ' + perdus.join(', '));
   if (fichiers.length) montrer();
+  if (repris && !change) sessionStorage.removeItem(cle);
   (m || pour.value ? texte : pour).focus();
 }
 
@@ -1274,7 +1381,7 @@ async function vueFichiers(haut) {
   const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
   const liste = el('div', { className: 'liste' }), pied = el('p');
   // Les noms suffisent : inutile de relire les compteurs de chaque domaine.
-  const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id] || l.id === filtre.dossier)
+  const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || (FIXES[l.id] && l.id !== 'DRAFT') || l.id === filtre.dossier)
     .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', '').replace(/^Anciens\/(.*)/, '$1 (anciens)'), fixe: !l.name.includes('/') }))
     .sort((a, b) => b.fixe - a.fixe || a.titre.localeCompare(b.titre));
   if (!tous.some(d => d.id === filtre.dossier)) filtre.dossier = ''; // domaine retiré entre-temps

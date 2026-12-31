@@ -259,16 +259,18 @@ const lireBase64 = fichier => new Promise((ok, non) => {
 const lignes76 = t => t.replace(/.{76}/g, '$&\r\n');
 
 /** Envoie un mail ; m est le mail auquel on répond, s'il y en a un. */
-async function envoyerMail({ m, a, cc, objet, texte, html, fichiers }) {
+/** Le mail complet, prêt pour Gmail. « m » : mail auquel on répond ; « suite » : fil d'un brouillon repris. */
+async function construireMail({ m, suite, a, cc, cci = [], objet, texte, html, fichiers }) {
   const propre = t => t.replace(/[\r\n]+\s*/g, ' ').trim();
   const ref = m ? propre(entete(m, 'message-id')) : '';
   const moi = localStorage.getItem('adresse'), nom = propre(await nomExpediteur());
   const limite = 'limite-' + crypto.randomUUID();
   const entetes = [
     'From: ' + (nom ? (/^[\w ]+$/.test(nom) || /[^\x20-\x7e]/.test(nom) ? enteteCode(nom) : '"' + nom.replace(/(["\\])/g, '\\$1') + '"') + ' <' + moi + '>' : moi),
-    'To: ' + a.join(',\r\n '), ...(cc.length ? ['Cc: ' + cc.join(',\r\n ')] : []),
+    ...(a.length ? ['To: ' + a.join(',\r\n ')] : []), ...(cc.length ? ['Cc: ' + cc.join(',\r\n ')] : []), ...(cci.length ? ['Bcc: ' + cci.join(',\r\n ')] : []),
     'Subject: ' + enteteCode(propre(objet)),
     ...(ref ? ['In-Reply-To: ' + ref, 'References: ' + (entete(m, 'references').split(/\s+/).filter(Boolean).slice(-10).join('\r\n ') + '\r\n ' + ref).trim()] : []),
+    ...(suite?.reponse ? ['In-Reply-To: ' + propre(suite.reponse), 'References: ' + propre(suite.references || suite.reponse).split(' ').slice(-11).join('\r\n ')] : []),
     'MIME-Version: 1.0'];
   const partie = (type, t) => ['Content-Type: ' + type + '; charset="utf-8"', 'Content-Transfer-Encoding: base64', '',
     lignes76(base64(t.replace(/\r?\n/g, '\r\n')))].join('\r\n');
@@ -288,11 +290,17 @@ async function envoyerMail({ m, a, cc, objet, texte, html, fichiers }) {
     }
     mail.push('\r\n--' + limite + '--\r\n');
   }
-  const avant = new Set(await derniersEnvois());
-  const fil = m ? { threadId: m.threadId } : {}, entier = new Blob(mail);
+  const fil = m || suite?.fil ? { threadId: m ? m.threadId : suite.fil } : {};
+  return { fil, entier: new Blob(mail), objet: propre(objet) };
+}
+
+const base64Url = async blob => (await lireBase64(blob)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function envoyerMail(mail) {
+  const { fil, entier, objet } = await construireMail(mail), avant = new Set(await derniersEnvois());
   try {
     if (entier.size <= PETIT_ENVOI) {
-      return await gmail('messages/send', { ...fil, raw: (await lireBase64(entier)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') });
+      return await gmail('messages/send', { ...fil, raw: await base64Url(entier) });
     }
     // Gros fichiers : adresse prévue pour eux, mais dont le navigateur n'a pas le droit de lire
     // la réponse. L'appel semble donc échouer même quand le mail est parti.
@@ -302,9 +310,28 @@ async function envoyerMail({ m, a, cc, objet, texte, html, fichiers }) {
       entier, '\r\n--' + envoi + '--'], { type: 'multipart/related; boundary=' + envoi }));
   } catch (e) {
     if (e instanceof Expiree || (e.code && e.code < 500)) throw e; // refus net : rien n'est parti
-    if (await estParti(avant, propre(objet))) return {};
+    if (await estParti(avant, objet)) return {};
     throw new Error('Envoi non confirmé par Gmail. Regardez dans Envoyés avant de recommencer.');
   }
+}
+
+/** Crée le brouillon, ou remplace celui d'identifiant « id ». */
+async function enregistrerBrouillon(id, mail) {
+  const { fil, entier } = await construireMail(mail);
+  if (entier.size > PETIT_ENVOI) throw new Error('Trop de fichiers pour un brouillon : environ 3 Mo au plus ici.');
+  return gmail('drafts' + (id ? '/' + id : ''), { message: { ...fil, raw: await base64Url(entier) } }, id ? 'PUT' : 'POST');
+}
+
+/** Identifiant du brouillon qui contient ce mail : Gmail en utilise deux différents. */
+async function idBrouillon(mail) {
+  let pageToken = '';
+  do {
+    const r = await gmail('drafts?' + param({ maxResults: 500, pageToken }));
+    const b = (r.drafts || []).find(x => x.message.id === mail);
+    if (b) return b.id;
+    pageToken = r.nextPageToken || '';
+  } while (pageToken);
+  throw new Error('Ce brouillon n’existe plus.');
 }
 
 const PETIT_ENVOI = 5e6, VERIFS_ENVOI = [300, 1500, 3000, 5000];
