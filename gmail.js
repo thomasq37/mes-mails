@@ -48,19 +48,21 @@ function oublierJeton() {
 // ---------- Requêtes ----------
 // Gmail accorde 6 000 points par minute. On compte les nôtres pour ralentir avant la limite,
 // et le travail de fond en laisse toujours la moitié à ce que la personne demande.
-const FENETRE = 60000, PAUSE = 8000, MAX_POINTS = 5400, MAX_FOND = 2400, MAX_COMPTE = 4400;
+const FENETRE = 60000, PAUSE = 8000, MAX_POINTS = 5400, MAX_FOND = 2400, MAX_COMPTE = 3600;
 let depenses = [], reposJusque = 0;
 try { depenses = JSON.parse(sessionStorage.getItem('depenses')) || []; } catch (e) { /* repart de zéro */ }
 
 function cout(chemin) {
   if (/^messages\/send/.test(chemin)) return 100;
   if (/^messages\/batchModify/.test(chemin)) return 50;
+  if (/^messages\/[^/]+\/modify/.test(chemin) || /^messages\?/.test(chemin)) return 5;
   if (/^messages\/[^/?]+\/attachments/.test(chemin)) return 20;
   if (/^messages\/[^/?]+/.test(chemin)) return /format=(metadata|minimal)/.test(chemin) ? 20 : 60;
   return /^labels\/./.test(chemin) ? 1 : 10;
 }
 
 async function reserver(points, fond) {
+  const debut = Date.now();
   for (let prevenu = false; ;) {
     const t = Date.now();
     depenses = depenses.filter(([d]) => d > t - FENETRE);
@@ -71,7 +73,7 @@ async function reserver(points, fond) {
       sessionStorage.setItem('depenses', JSON.stringify(depenses));
       return;
     }
-    if (!fond && !prevenu && !document.querySelector('#message button')) { prevenu = true; dire('Beaucoup de demandes à Gmail : la suite arrive dans quelques instants.'); }
+    if (!fond && !prevenu && Date.now() - debut > PAUSE / 2 && !document.querySelector('#message button')) { prevenu = true; dire('Gmail demande une petite pause, la suite arrive toute seule.'); }
     await pause(Math.min(1000, FENETRE / 60) + Math.random() * 100);
   }
 }
@@ -133,7 +135,9 @@ async function identifiants(q, labelIds) {
 }
 
 async function modifier(ids, addLabelIds, removeLabelIds) {
-  for (let i = 0; i < ids.length; i += 1000)
+  // Pour un seul mail, cette commande coûte dix fois moins.
+  if (ids.length === 1) await gmail('messages/' + ids[0] + '/modify', { addLabelIds, removeLabelIds });
+  else for (let i = 0; i < ids.length; i += 1000)
     await gmail('messages/batchModify', { ids: ids.slice(i, i + 1000), addLabelIds, removeLabelIds });
   ids.forEach(id => { // les en-têtes déjà lus restent justes
     const m = entetesLus.get(id)?.m;
@@ -141,15 +145,43 @@ async function modifier(ids, addLabelIds, removeLabelIds) {
   });
 }
 
-/** En-têtes d'un mail pour les listes, gardés cinq minutes. */
-const entetesLus = new Map();
+/**
+ * En-têtes des mails pour les listes, gardés sur l'appareil d'une visite à l'autre.
+ * Ils ne changent jamais ; les libellés, eux, sont tenus à jour par l'historique de Gmail (verifier).
+ */
+const entetesLus = new Map(), MAX_ENTETES = 3000;
+let histoire = '', sauvegarde;
+try {
+  const g = JSON.parse(localStorage.getItem('entetes'));
+  if (g?.histoire) { histoire = g.histoire; g.mails.forEach(m => entetesLus.set(m.id, { m })); }
+} catch (e) { /* relus dans Gmail */ }
+
 async function lireEntetes(id) {
   const lu = entetesLus.get(id);
-  if (lu && Date.now() - lu.t < 300000) return lu.m;
-  const m = await gmail('messages/' + id + '?' + param({ format: 'metadata', metadataHeaders: ['From', 'To', 'Subject'] }));
-  entetesLus.set(id, { m, t: Date.now() });
+  if (lu) {
+    entetesLus.delete(id); // remis en fin : les moins consultés partent les premiers
+    entetesLus.set(id, lu);
+    return lu.m;
+  }
+  const m = await gmail('messages/' + id + '?' + param({ format: 'metadata', metadataHeaders: ['From', 'To', 'Subject'], fields: 'id,threadId,labelIds,internalDate,payload(headers)' }));
+  entetesLus.set(id, { m });
+  garderEntetes();
   return m;
 }
+
+function garderEntetes() {
+  clearTimeout(sauvegarde);
+  sauvegarde = setTimeout(ecrireEntetes, 1000);
+}
+function ecrireEntetes() {
+  clearTimeout(sauvegarde);
+  if (!histoire || !jeton()) return;
+  while (entetesLus.size > MAX_ENTETES) entetesLus.delete(entetesLus.keys().next().value);
+  try { localStorage.setItem('entetes', JSON.stringify({ histoire, mails: [...entetesLus.values()].map(x => x.m) })); } catch (e) {
+    localStorage.removeItem('entetes'); // plus de place : relus la prochaine fois
+  }
+}
+addEventListener('pagehide', ecrireEntetes);
 
 const libelles = async () => (await gmail('labels')).labels || [];
 

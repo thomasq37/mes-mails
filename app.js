@@ -42,6 +42,9 @@ $('quitter').onclick = () => {
   localStorage.removeItem('adresse');
   localStorage.removeItem('contacts');
   localStorage.removeItem('favoris');
+  localStorage.removeItem('entetes');
+  entetesLus.clear();
+  histoire = '';
   localStorage.removeItem('fichiers');
   fichiersParMail = {};
   localStorage.removeItem('comptes');
@@ -49,7 +52,7 @@ $('quitter').onclick = () => {
   favoris = new Set();
   location.reload();
 };
-$('actualiser').onclick = () => { domaines = null; entetesLus.clear(); onglet(vue); };
+$('actualiser').onclick = () => { domaines = null; onglet(vue); };
 
 /** Mail touché dans une notification : gardé le temps d'une éventuelle connexion. */
 function ouvrirDepuisNotification(id) {
@@ -60,13 +63,17 @@ function ouvrirDepuisNotification(id) {
 async function demarrer() {
   try {
     const profil = await gmail('profile');
+    if (localStorage.getItem('adresse') !== profil.emailAddress) { // autre compte : rien de l'ancien ne vaut
+      histoire = '';
+      entetesLus.clear();
+    }
     localStorage.setItem('adresse', profil.emailAddress);
     histoire = histoire || profil.historyId;
     $('connexion').hidden = true;
     $('app').hidden = false;
     onglet(sessionStorage.getItem('mail') ? 'mails' : sessionStorage.getItem('vue') || 'mails');
     majBulle();
-    chargerFavoris();
+    reglagesLus = chargerFavoris();
   } catch (e) { montrerConnexion(e.message); }
 }
 
@@ -110,11 +117,12 @@ async function lireDomaines(progres, changes) {
 }
 
 // ---------- Mise à jour automatique ----------
-let histoire = '', vides = new Set(), verification = null, encore = false;
+let vides = new Set(), verification = null, encore = false, derniereVerification = 0;
 
 /** Demande à Gmail ce qui a changé depuis la dernière fois, et ne relit que cela. */
 function verifier() {
   if (verification) { encore = true; return verification; }
+  derniereVerification = Date.now();
   verification = (async () => {
     do {
       encore = false;
@@ -126,9 +134,13 @@ function verifier() {
           const r = await gmail('history?' + param({ startHistoryId: histoire, maxResults: 500, pageToken: page }));
           for (const h of r.history || []) {
             for (const x of [...(h.messagesAdded || []), ...(h.messagesDeleted || []), ...(h.labelsAdded || []), ...(h.labelsRemoved || [])]) {
-              entetesLus.delete(x.message.id);
               [...(x.message.labelIds || []), ...(x.labelIds || [])].forEach(l => changes.add(l));
             }
+            // Reporte les changements dans l'ordre, sans rien relire.
+            const changer = (liste, f) => (liste || []).forEach(x => { const m = entetesLus.get(x.message.id)?.m; if (m) m.labelIds = f(m.labelIds || [], x.labelIds || []); });
+            changer(h.labelsAdded, (a, b) => [...new Set([...a, ...b])]);
+            changer(h.labelsRemoved, (a, b) => a.filter(l => !b.includes(l)));
+            (h.messagesDeleted || []).forEach(x => entetesLus.delete(x.message.id));
           }
           suite = r.historyId || suite;
           page = r.nextPageToken || '';
@@ -146,6 +158,7 @@ function verifier() {
         if (changes.has(libelleReglages)) chargerFavoris(); // changés sur un autre appareil
       }
       histoire = suite;
+      garderEntetes();
     } while (encore);
   })().catch(e => { if (e instanceof Expiree) erreur(e); }) // sinon, on réessaiera à la prochaine occasion
     .finally(() => { verification = null; });
@@ -205,8 +218,8 @@ async function vueMails(colonnes) {
     colonnes.classList.add('ouvert');
     lecture.append(attendre());
   } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
-  if (domaines) verifier(); // affiche tout de suite, puis met à jour
-  else await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  verifier(); // reporte ce qui a changé depuis la dernière visite
   dessinerDossiers(colonnes);
   if (!reprendre || !listeOuverte) return;
   const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
@@ -218,7 +231,7 @@ async function vueMails(colonnes) {
 }
 
 // ---------- Domaines favoris (gardés dans Gmail, donc les mêmes partout) ----------
-let favoris = new Set(), favorisEnCours = 0, libelleReglages = '';
+let reglagesLus = null, favoris = new Set(), favorisEnCours = 0, libelleReglages = '';
 try { favoris = new Set(JSON.parse(localStorage.getItem('favoris')) || []); } catch (e) { /* relus dans Gmail */ }
 
 function montrerFavoris() {
@@ -233,6 +246,8 @@ async function chargerFavoris() {
   try {
     const avant = favoris, { reglages, label } = await lireReglages();
     libelleReglages = label || '';
+    // Comptés chaque nuit par le ménage, qui n'a pas la limite de Gmail en ligne.
+    fichiersParMail = { ...reglages.fichiers, ...fichiersParMail };
     if (favorisEnCours || favoris !== avant) return; // modifiés pendant la lecture
     favoris = new Set(reglages.favoris || []);
     montrerFavoris();
@@ -308,6 +323,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     colonnes.classList.add('ouvert');
     if (domaines) dessinerDossiers(colonnes);
     lecture.replaceChildren(attendre());
+    if (Date.now() - derniereVerification > 60000) verifier(); // lus ou supprimés ailleurs entre-temps
   }
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
@@ -746,8 +762,8 @@ async function lireStructure(id, fond) {
 
 /** Petite image : logo ou signature, cachée sauf demande contraire. */
 function estLogo(p) {
-  const taille = p.body?.size || 0;
-  return EXT.image.split(' ').includes(extension(p.filename || '')) && (taille < 15000 || (taille < 150000 && /^image\d*\./i.test(p.filename)));
+  const taille = p.body?.size || 0, image = EXT.image.split(' ').includes(extension(p.filename || ''));
+  return image && (taille < 15000 || (taille < 150000 && /^image\d*\./i.test(p.filename)));
 }
 
 // ---------- Nombre de pièces jointes d'un domaine ----------
@@ -805,6 +821,7 @@ function compterFichiers(id) {
 }
 
 async function totalFichiers(id) {
+  await reglagesLus; // ils contiennent le comptage de la nuit
   const ids = await identifiants('has:attachment -in:drafts', id);
   const reste = ids.filter(m => fichiersParMail[m] === undefined);
   while (reste.length) {
