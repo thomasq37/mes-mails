@@ -8,7 +8,7 @@
   "display": "standalone",
   "background_color": "#ffffff",
   "icons": [
-    { "src": "icone.png?v=5", "sizes": "180x180", "type": "image/png" },
-    { "src": "icone-512.png?v=5", "sizes": "512x512", "type": "image/png" }
+    { "src": "icone.png?v=6", "sizes": "180x180", "type": "image/png" },
+    { "src": "icone-512.png?v=6", "sizes": "512x512", "type": "image/png" }
   ]
 }
