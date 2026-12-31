@@ -82,7 +82,10 @@ async function demarrer() {
 async function onglet(v) {
   vue = VUES[v] ? v : 'mails';
   sessionStorage.setItem('vue', vue);
-  document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.vue === vue));
+  document.querySelectorAll('[role=tab]').forEach(b => {
+    b.setAttribute('aria-selected', b.dataset.vue === vue);
+    if (b.dataset.vue === vue && $('titre')) $('titre').textContent = b.textContent;
+  });
   const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
   zone.replaceChildren(haut);
   try { await VUES[moi](haut); } catch (e) {
@@ -91,6 +94,21 @@ async function onglet(v) {
       el('button', { textContent: 'Réessayer', onclick: () => onglet(moi) })));
   }
 }
+// Sur téléphone, les rubriques sont dans un menu : il se referme une fois le choix fait.
+let menuFerme = 0;
+$('tiroir')?.addEventListener('beforetoggle', e => { if (e.newState === 'closed') menuFerme = Date.now(); });
+$('tiroir')?.addEventListener('click', e => {
+  if (!e.target.closest('button') || !$('tiroir').matches(':popover-open')) return;
+  $('tiroir').hidePopover();
+  menuFerme = 0;
+});
+// Toucher à côté ferme le menu, sans ouvrir ce qui se trouve dessous.
+document.addEventListener('click', e => {
+  if (Date.now() - menuFerme > 400 || e.target.closest('#menu, #tiroir')) return;
+  menuFerme = 0;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
 document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
   if (b.dataset.vue === 'mails' && vue === 'mails') listeOuverte = dossier = null; // second appui : retour aux domaines
   onglet(b.dataset.vue);

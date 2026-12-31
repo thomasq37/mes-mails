@@ -24,14 +24,18 @@
 </div>
 <div id="app" hidden>
   <header>
-    <nav role="tablist">
-      <button role="tab" data-vue="mails">Mails</button>
-      <button role="tab" data-vue="fichiers">Pièces jointes</button>
-      <button role="tab" data-vue="newsletters">Newsletters</button>
-      <button role="tab" data-vue="menage">Ménage</button>
-    </nav>
-    <button id="actualiser">Actualiser</button>
-    <button id="quitter" class="discret">Se déconnecter</button>
+    <button id="menu" popovertarget="tiroir" aria-label="Menu"></button>
+    <strong id="titre">Mails</strong>
+    <div id="tiroir" popover>
+      <nav role="tablist" aria-label="Rubriques">
+        <button role="tab" data-vue="mails">Mails</button>
+        <button role="tab" data-vue="fichiers">Pièces jointes</button>
+        <button role="tab" data-vue="newsletters">Newsletters</button>
+        <button role="tab" data-vue="menage">Ménage</button>
+      </nav>
+      <button id="quitter" class="discret">Se déconnecter</button>
+    </div>
+    <button id="actualiser" title="Actualiser"><span>Actualiser</span></button>
   </header>
   <main id="contenu"></main>
 </div>

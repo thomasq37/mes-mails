@@ -101,7 +101,7 @@ details { margin-top:20px; } summary { cursor:pointer; color:var(--doux); paddin
   .colonnes { display:block; height:auto; }
   .dossiers { border:0; } .ouvert .dossiers { display:none; }
   .colonnes:not(.ouvert) .lecture { display:none; }
-  header { flex-wrap:wrap; } .mail { grid-template-columns:minmax(0,1fr) auto; }
+  .mail { grid-template-columns:minmax(0,1fr) auto; }
   .mail .objet { grid-row:2; grid-column:1 / -1; }
 }
 @media (min-width:761px) { .retour { display:none; } }
@@ -143,7 +143,6 @@ textarea { width:100%; box-sizing:border-box; padding:10px 12px; border:1px soli
 #message button { margin-left:12px; min-height:32px; padding:3px 11px; background:transparent; color:inherit; border-color:currentColor; font-weight:600; }
 @media (max-width:760px) {
   header { padding:0 8px; position:sticky; top:0; z-index:1; }
-  nav { width:100%; overflow-x:auto; } nav button { padding:13px 10px; white-space:nowrap; }
   header > button { margin:6px 0; } input, textarea, select { font-size:16px; }
   button, .bouton { min-height:42px; }
 }
@@ -191,3 +190,33 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
   .dossiers { padding-bottom:98px; }
   body:has(.colonnes:not(.ouvert) .ecrire-bouton) #message { bottom:94px; }
 }
+/* Rubriques : onglets sur grand écran, menu caché sur téléphone */
+#menu, #titre { display:none; }
+#tiroir { display:contents; }
+#actualiser { order:1; } #quitter { order:2; }
+@media (max-width:760px) {
+  header { min-height:50px; padding:0 6px; gap:4px; border-bottom-color:transparent; }
+  header > #menu, header > #actualiser { display:grid; place-items:center; width:42px; min-height:42px; margin:0; padding:0; border:0; border-radius:50%; background:none; color:var(--doux); }
+  #menu:active, #actualiser:active { background:var(--leger); }
+  #menu::before, #actualiser::before, #tiroir button::before { content:""; width:22px; height:22px; background:currentColor; -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
+  #menu { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M4 12h11M4 17h16'/%3E%3C/svg%3E"); }
+  #actualiser { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5'/%3E%3C/svg%3E"); }
+  #actualiser span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  #titre { display:block; margin-right:auto; font-size:17px; font-weight:600; }
+  #tiroir { display:none; position:fixed; inset:54px auto auto 8px; width:264px; margin:0; padding:8px; border:1px solid var(--trait); border-radius:18px; background:var(--carte); color:var(--texte); box-shadow:0 12px 34px #0003; }
+  #tiroir:popover-open { display:block; animation:ouvrir .16s ease-out; }
+  #tiroir::backdrop { background:rgb(0 0 0 / .22); }
+  #tiroir nav { display:grid; gap:2px; margin:0; }
+  #tiroir button { display:flex; align-items:center; gap:14px; width:100%; min-height:48px; padding:0 14px; border:0; border-radius:12px; background:none; color:var(--texte); font-weight:500; text-align:left; }
+  #tiroir nav button::before { background:var(--teinte); }
+  #tiroir nav button[aria-selected=true] { background:var(--leger); color:var(--accent); font-weight:600; }
+  #tiroir #quitter { margin-top:8px; color:var(--doux); }
+  #tiroir #quitter::after { content:""; position:absolute; left:20px; right:20px; margin-top:-56px; border-top:1px solid var(--trait); }
+  [data-vue=mails] { --teinte:var(--accent); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18v12H3zM3 7l9 7 9-7'/%3E%3C/svg%3E"); }
+  [data-vue=fichiers] { --teinte:var(--violet); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.700l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.400L14.5 7'/%3E%3C/svg%3E"); }
+  [data-vue=newsletters] { --teinte:var(--orange); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2h-1M8 9h5M8 13h5'/%3E%3C/svg%3E"); }
+  [data-vue=menage] { --teinte:var(--vert); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM19 16v5M16.5 18.5h5'/%3E%3C/svg%3E"); }
+  #quitter { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 4H5v16h5M15 8l4 4-4 4M19 12H10'/%3E%3C/svg%3E"); }
+}
+@keyframes ouvrir { from { opacity:0; transform:translateY(-6px) scale(.98); } }
+@media (prefers-reduced-motion:reduce) { #tiroir { animation:none !important; } }
