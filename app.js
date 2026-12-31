@@ -12,10 +12,10 @@ function el(balise, props, ...enfants) {
   e.append(...enfants.filter(x => x !== null && x !== undefined && x !== ''));
   return e;
 }
-function dire(texte, action) {
+function dire(texte, action, duree = 6000) {
   $('message').replaceChildren(texte, action ? el('button', { textContent: action.nom, onclick: () => { $('message').textContent = ''; action.faire(); } }) : '');
   clearTimeout(minuteur);
-  minuteur = setTimeout(() => $('message').textContent = '', 6000);
+  minuteur = setTimeout(() => $('message').textContent = '', duree);
 }
 const nb = (n, mot) => n.toLocaleString('fr-FR') + ' ' + mot + (n > 1 ? 's' : '');
 const date = (ms, heure) => ms ? new Date(Number(ms)).toLocaleString('fr-FR',
@@ -169,7 +169,7 @@ function verifier() {
 function redessiner() {
   const colonnes = zone.querySelector('.colonnes');
   if (vue !== 'mails' || !colonnes?.querySelector('.dossiers input')) return;
-  dessinerDossiers(colonnes);
+  if (!colonnes.firstChild.querySelector('.glisse.ouverte, .glisse.bouge')) dessinerDossiers(colonnes);
   const lecture = colonnes.lastChild;
   if (lecture.dataset.mode !== 'liste' || !listeOuverte || lecture.querySelector('.confirmer, .glisse.ouverte, .glisse.bouge')) return;
   const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
@@ -286,11 +286,14 @@ function pastille(d) {
 
 function dessinerDossiers(colonnes) {
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
-  const bouton = d => el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
-    'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
-    pastille(d), el('span', { className: 'nom', textContent: d.titre }),
-    d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
-    el('span', { className: 'petit', textContent: d.total }));
+  const bouton = d => {
+    const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
+      'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
+      pastille(d), el('span', { className: 'nom', textContent: d.titre }),
+      d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
+      el('span', { className: 'petit', textContent: d.total }));
+    return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true) : ligne;
+  };
   const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
   const liste = el('div');
   const dessiner = () => {
@@ -317,6 +320,7 @@ function dessinerDossiers(colonnes) {
 async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   dossier = d.id || null;
+  lecture.dataset.domaine = d.id || '';
   listeOuverte = { d, jetons };
   if (!discret) {
     lecture.dataset.mode = 'liste';
@@ -336,7 +340,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
         el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué') }),
         el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
-      return glissable(ligne, m);
+      return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
@@ -394,8 +398,11 @@ async function supprimerMail(m) {
   return true;
 }
 
-/** Glisser vers la gauche : un peu pour voir le bouton, jusqu'au bout pour supprimer. */
-function glissable(ligne, m) {
+/**
+ * Glisser vers la gauche : un peu pour voir le bouton, jusqu'au bout pour l'actionner.
+ * agir renvoie vrai si la ligne doit disparaître ; avec demande, il pose d'abord une question.
+ */
+function glissable(ligne, nom, agir, demande = false) {
   const LARGEUR = 104;
   let depart = null, x = 0, finGeste = 0;
   const placer = (n, anime) => {
@@ -405,9 +412,10 @@ function glissable(ligne, m) {
   };
   const fermer = () => { placer(0, true); boite.classList.remove('ouverte', 'loin'); };
   const supprimer = async () => {
+    if (demande) { fermer(); return agir(); }
     boite.classList.add('part');
     placer(-boite.offsetWidth, true);
-    if (await supprimerMail(m)) {
+    if (await agir()) {
       const liste = boite.parentElement;
       boite.remove();
       if (liste && !liste.children.length) liste.replaceWith(el('p', { textContent: 'Aucun mail ici.' }));
@@ -416,7 +424,7 @@ function glissable(ligne, m) {
       fermer();
     }
   };
-  const boite = el('div', { className: 'glisse' }, el('button', { className: 'jeter', textContent: 'Supprimer', 'aria-label': 'Supprimer : ' + (entete(m, 'subject') || 'mail sans objet'), onclick: supprimer }), ligne);
+  const boite = el('div', { className: 'glisse' }, el('button', { className: 'jeter', textContent: 'Supprimer', 'aria-label': 'Supprimer : ' + nom, onclick: supprimer }), ligne);
   boite.fermer = fermer;
 
   ligne.addEventListener('pointerdown', e => {
@@ -478,6 +486,73 @@ function boutonToutLu(colonnes, d, revenir) {
   return b;
 }
 
+/** Met les mails d'un domaine à la corbeille, sauf ceux avec une étoile. */
+async function supprimerDomaine(d) {
+  const ids = await identifiants('-is:starred', d.id);
+  const recus = ids.length ? await identifiants('in:inbox -is:starred', d.id) : [];
+  await modifier(ids, ['TRASH'], ['INBOX']);
+  majBulle();
+  const reste = (await gmail('messages?' + param({ labelIds: d.id, maxResults: 1 }))).messages;
+  if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
+  if (domaines && !reste) domaines.liste = domaines.liste.filter(x => x.id !== d.id);
+  if (dossier === d.id) listeOuverte = dossier = null;
+  montrerDomaines(d.id);
+  verifier();
+  dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''), ids.length ? { nom: 'Annuler', faire: essayer(async () => {
+    dire('Remise en place…');
+    const id = reste ? d.id : (await gmail('labels', { name: 'Domaines/' + d.nom })).id; // le libellé vide a été retiré
+    await modifier(ids, [id], ['TRASH']);
+    if (recus.length) await modifier(recus, ['INBOX'], []);
+    if (comptes[d.id] !== undefined) comptes[id] = comptes[d.id];
+    majBulle();
+    await lireDomaines(() => {});
+    montrerDomaines();
+    dire(d.titre + ' est revenu.');
+  }) } : null, 12000);
+}
+
+/** Redessine la liste en gardant sa position ; referme le domaine s'il vient de disparaître. */
+function montrerDomaines(retire) {
+  const colonnes = zone.querySelector('.colonnes');
+  if (vue !== 'mails' || !domaines || !colonnes?.querySelector('.dossiers input')) return;
+  const lecture = colonnes.lastChild;
+  if (retire && lecture.dataset.domaine === retire && lecture.dataset.mode !== 'ecrire') {
+    lecture.tour = (lecture.tour || 0) + 1;
+    delete lecture.dataset.mode;
+    colonnes.classList.remove('ouvert');
+    lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
+  }
+  dessinerDossiers(colonnes);
+}
+
+/** Question avant de supprimer un domaine glissé dans la liste. */
+function demanderDomaine(d) {
+  const compte = el('strong', {});
+  compte.maj = () => {
+    const n = comptes[d.id];
+    compte.replaceChildren(n === undefined ? 'Pièces jointes : ' + (enCompte.has(d.id) ? 'calcul en cours…' : 'nombre inconnu') : n ? nb(n, 'pièce') + (n > 1 ? ' jointes' : ' jointe') : 'Aucune pièce jointe');
+  };
+  compte.dataset.compte = d.id;
+  compterFichiers(d.id);
+  compte.maj();
+  const non = el('button', { textContent: 'Garder', onclick: () => boite.close() });
+  const oui = el('button', { className: 'danger', textContent: 'Supprimer ' + nb(d.total, 'mail'), onclick: async () => {
+    oui.disabled = non.disabled = true;
+    oui.textContent = 'Suppression…';
+    await essayer(supprimerDomaine)(d);
+    boite.close();
+  } });
+  const titre = el('h2', { id: 'question', textContent: 'Supprimer ' + d.titre + ' ?' });
+  const boite = el('dialog', { className: 'question', 'aria-labelledby': 'question' }, titre,
+    el('p', { role: 'status' }, compte),
+    el('p', { textContent: nb(d.total, 'mail') + (d.total > 1 ? ' iront' : ' ira') + ' à la corbeille, sauf ceux avec une étoile.' }),
+    d.nom === 'moi' ? el('p', { className: 'erreur', textContent: 'Attention : ce sont vos propres mails, documents compris.' }) : '',
+    el('div', { className: 'actions' }, non, oui));
+  boite.onclose = () => boite.remove();
+  document.body.append(boite);
+  boite.showModal(); // le premier bouton, Garder, reçoit le focus
+}
+
 function boutonSupprimer(d) {
   const boite = el('div', { className: 'actions' });
   const debut = el('button', { className: 'danger', textContent: 'Supprimer tout' });
@@ -485,15 +560,7 @@ function boutonSupprimer(d) {
   const oui = el('button', { className: 'danger confirmer', textContent: 'Mettre ' + nb(d.total, 'mail') + ' à la corbeille', onclick: async () => {
     oui.disabled = non.disabled = true;
     try {
-      const ids = await identifiants('-is:starred', d.id);
-      await modifier(ids, ['TRASH'], ['INBOX']);
-      majBulle();
-      const reste = (await gmail('messages?' + param({ labelIds: d.id, maxResults: 1 }))).messages;
-      if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
-      dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''));
-      domaines = null;
-      listeOuverte = dossier = null;
-      onglet('mails');
+      await supprimerDomaine(d);
     } catch (e) { erreur(e); boite.replaceChildren(debut); }
   } });
   debut.onclick = () => {
@@ -795,6 +862,7 @@ function boutonFichiers(d) {
 
 /** Affiche un chiffre définitif, ou un rond qui tourne : jamais un résultat partiel. */
 function peindreCompte(b, id) {
+  if (b.maj) return b.maj(); // question avant de supprimer un domaine
   const n = b.dataset.compte ? comptes[id] : undefined, calcul = n === undefined && enCompte.has(id);
   b.replaceChildren('Pièces jointes' + (n === undefined ? '' : ' (' + n + ')'), calcul ? el('span', { className: 'tourne', 'aria-hidden': 'true' }) : '');
   b.setAttribute('aria-busy', calcul);

@@ -126,13 +126,16 @@ textarea { width:100%; box-sizing:border-box; padding:10px 12px; border:1px soli
 .etoile[aria-pressed=true] { background:var(--jaune-f); color:var(--jaune); border-color:var(--jaune-t); }
 .glisse { position:relative; overflow:hidden; }
 .glisse .mail { position:relative; background:var(--carte); touch-action:pan-y; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.glisse .dossier { position:relative; background:var(--fond); touch-action:pan-y; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+.glisse .dossier:hover, .glisse .dossier[aria-current=true] { background:var(--leger); }
+.dossiers .glisse { border-radius:8px; }
 .glisse .mail:hover { background:var(--leger); }
 .jeter { position:absolute; inset:0 0 0 auto; width:104px; min-height:0; border:0; border-radius:0; background:#c23b08; color:#fff; font-weight:600; visibility:hidden; }
 .jeter:hover { background:#a83205; }
 .bouge .jeter, .ouverte .jeter, .part .jeter { visibility:visible; }
 .loin .jeter, .part .jeter { width:100%; text-align:right; padding-right:20px; }
 @media (hover:hover) {
-  .glisse:hover .jeter, .jeter:focus-visible { visibility:visible; z-index:1; }
+  .lecture .glisse:hover .jeter, .jeter:focus-visible { visibility:visible; z-index:1; }
   .glisse .jeter { width:104px; }
 }
 #message button { margin-left:12px; min-height:32px; padding:3px 11px; background:transparent; color:inherit; border-color:currentColor; font-weight:600; }
@@ -164,3 +167,5 @@ button.icone:hover { background:var(--leger); }
 .bas { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4v11M7 11l5 5 5-5M5 20h14'/%3E%3C/svg%3E"); }
 .enveloppe { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18v12H3zM3 7l9 7 9-7'/%3E%3C/svg%3E"); }
 button.enveloppe { color:var(--doux); }
+.question { width:min(92vw,400px); padding:20px; } .question h2 { margin:0; font-size:17px; color:var(--texte); overflow-wrap:anywhere; }
+.question p { margin:10px 0 18px; } .question .actions { justify-content:flex-end; }
