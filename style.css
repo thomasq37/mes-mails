@@ -19,6 +19,7 @@ button.discret { background:none; border-color:transparent; color:var(--doux); }
 button.danger { background:var(--rouge-f); border-color:var(--rouge-t); color:var(--rouge); }
 button.vert { background:var(--vert-f); border-color:var(--vert-t); color:var(--vert); }
 button.violet { background:var(--violet-f); border-color:var(--violet-t); color:var(--violet); }
+button.violet.aucune { background:var(--carte); border-color:var(--trait); color:var(--doux); }
 button.danger:hover, button.vert:hover, button.violet:hover, .etoile:hover { border-color:currentColor; }
 :focus-visible { outline:3px solid var(--accent); outline-offset:1px; }
 a { color:var(--accent); }

@@ -42,6 +42,9 @@ $('quitter').onclick = () => {
   localStorage.removeItem('adresse');
   localStorage.removeItem('contacts');
   localStorage.removeItem('favoris');
+  localStorage.removeItem('fichiers');
+  fichiersParMail = {};
+  derniersComptes.clear();
   favoris = new Set();
   location.reload();
 };
@@ -322,7 +325,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', {}, d.id ? pastille(d) : '', el('span', { textContent: d.titre })), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine ? boutonFavori(d) : '',
-      d.id ? el('button', { className: 'violet', textContent: 'Pièces jointes', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } }) : '',
+      d.id ? boutonFichiers(d) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
@@ -735,9 +738,53 @@ const CHAMPS = (function parts(n) {
 })(5);
 
 const structures = new Map(); // la liste des fichiers d'un mail ne change jamais
-async function lireStructure(id) {
-  if (!structures.has(id)) structures.set(id, await gmail('messages/' + id + '?' + param({ format: 'full', fields: 'id,internalDate,labelIds,payload(' + CHAMPS + ')' })));
+async function lireStructure(id, fond) {
+  if (!structures.has(id)) structures.set(id, await gmail('messages/' + id + '?' + param({ format: 'full', fields: 'id,internalDate,labelIds,payload(' + CHAMPS + ')' }), null, null, fond));
   return structures.get(id);
+}
+
+/** Petite image : logo ou signature, cachée sauf demande contraire. */
+function estLogo(p) {
+  const taille = p.body?.size || 0;
+  return EXT.image.split(' ').includes(extension(p.filename || '')) && (taille < 15000 || (taille < 150000 && /^image\d*\./i.test(p.filename)));
+}
+
+// ---------- Nombre de pièces jointes d'un domaine ----------
+let fichiersParMail = {}; // gardé sur l'appareil : seuls les nouveaux mails sont à lire
+try { fichiersParMail = JSON.parse(localStorage.getItem('fichiers')) || {}; } catch (e) { /* recompté */ }
+const derniersComptes = new Map();
+
+function boutonFichiers(d) {
+  const b = el('button', { className: 'violet', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } });
+  const montrer = (n, fini) => {
+    b.textContent = 'Pièces jointes' + (n === undefined ? '' : ' (' + n + (fini ? '' : '…') + ')');
+    b.classList.toggle('aucune', n === 0 && fini);
+  };
+  montrer(derniersComptes.get(d.id), true); // évite un clignotement quand la liste se redessine
+  if (d.domaine) compterFichiers(d, b, montrer).catch(e => {
+    montrer(); // jamais de chiffre faux : on pourrait supprimer le domaine en s'y fiant
+    if (e instanceof Expiree) erreur(e);
+  });
+  return b;
+}
+
+async function compterFichiers(d, b, montrer) {
+  const connu = derniersComptes.has(d.id);
+  const ids = await identifiants('has:attachment -in:drafts', d.id);
+  const reste = ids.filter(id => fichiersParMail[id] === undefined);
+  const total = () => ids.reduce((n, id) => n + (fichiersParMail[id] || 0), 0);
+  while (reste.length) {
+    if (!b.isConnected) return; // domaine quitté : la suite sera comptée à la prochaine visite
+    await Promise.all(reste.splice(0, 5).map(async id => {
+      try { fichiersParMail[id] = parties((await lireStructure(id, true)).payload).filter(p => jointe(p) && !estLogo(p)).length; } catch (e) {
+        if (e.code !== 404) throw e; // supprimé entre-temps : il ne compte plus
+      }
+    }));
+    if (reste.length && !connu) montrer(total(), false);
+    try { localStorage.setItem('fichiers', JSON.stringify(fichiersParMail)); } catch (e) { /* plus de place : recompté la prochaine fois */ }
+  }
+  derniersComptes.set(d.id, total());
+  montrer(total(), true);
 }
 
 async function vueFichiers(haut) {
@@ -768,10 +815,9 @@ async function vueFichiers(haut) {
       const mails = await Promise.all((r.messages || []).map(m => lireStructure(m.id)));
       if (n !== tour) return;
       for (const m of mails) for (const p of parties(m.payload).filter(jointe)) {
-        const ext = extension(p.filename || ''), taille = p.body?.size || 0;
-        const image = EXT.image.split(' ').includes(ext);
+        const ext = extension(p.filename || '');
         if (filtre.type && !EXT[filtre.type].split(' ').includes(ext)) continue;
-        if (!filtre.logos && image && (taille < 15000 || (taille < 150000 && /^image\d*\./i.test(p.filename)))) continue;
+        if (!filtre.logos && estLogo(p)) continue;
         const envoye = (m.labelIds || []).includes('SENT'), qui = personne(entete(m, envoye ? 'to' : 'from'));
         liste.append(ligneFichier({ id: m.id, p }, [(envoye ? 'à ' : '') + (qui.nom || qui.adresse), entete(m, 'subject'), date(m.internalDate)].filter(Boolean).join(' · ')));
       }
