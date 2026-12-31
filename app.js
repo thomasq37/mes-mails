@@ -50,6 +50,8 @@ $('quitter').onclick = () => {
   localStorage.removeItem('comptes');
   comptes = {};
   favoris = new Set();
+  localStorage.removeItem('surnoms');
+  surnoms = {};
   location.reload();
 };
 $('actualiser').onclick = () => { domaines = null; onglet(vue); };
@@ -235,6 +237,8 @@ let reglagesLus = null, favoris = new Set(), favorisEnCours = 0, libelleReglages
 try { favoris = new Set(JSON.parse(localStorage.getItem('favoris')) || []); } catch (e) { /* relus dans Gmail */ }
 
 function montrerFavoris() {
+  localStorage.setItem('surnoms', JSON.stringify(surnoms));
+  zone.querySelectorAll('.lecture [data-nom]').forEach(x => x.replaceWith(nomDomaine({ titre: x.dataset.nom, nom: x.dataset.nom, domaine: true })));
   localStorage.setItem('favoris', JSON.stringify([...favoris]));
   const colonnes = zone.querySelector('.colonnes');
   if (vue === 'mails' && domaines && colonnes?.querySelector('.dossiers input')) dessinerDossiers(colonnes);
@@ -244,14 +248,54 @@ function montrerFavoris() {
 
 async function chargerFavoris() {
   try {
-    const avant = favoris, { reglages, label } = await lireReglages();
+    const avant = favoris, avantNoms = surnoms, { reglages, label } = await lireReglages();
     libelleReglages = label || '';
     // Comptés chaque nuit par le ménage, qui n'a pas la limite de Gmail en ligne.
     fichiersParMail = { ...reglages.fichiers, ...fichiersParMail };
-    if (favorisEnCours || favoris !== avant) return; // modifiés pendant la lecture
+    if (favorisEnCours || favoris !== avant || surnoms !== avantNoms) return; // modifiés pendant la lecture
+    surnoms = reglages.surnoms || {};
     favoris = new Set(reglages.favoris || []);
     montrerFavoris();
   } catch (e) { /* on garde ceux de cet appareil */ }
+}
+
+// ---------- Nom personnel d'un domaine, affiché entre parenthèses ----------
+let surnoms = {};
+try { surnoms = JSON.parse(localStorage.getItem('surnoms')) || {}; } catch (e) { /* relus dans Gmail */ }
+const surnom = d => d.domaine && Object.hasOwn(surnoms, d.nom) ? surnoms[d.nom] : '';
+
+function nomDomaine(d) {
+  const s = surnom(d), n = el('span', { className: 'nom' }, el('span', { textContent: d.titre }), s ? el('span', { className: 'surnom', textContent: ' (' + s + ')' }) : '');
+  if (d.domaine) n.dataset.nom = d.nom;
+  return n;
+}
+
+function nommerDomaine(d) {
+  if (document.querySelector('dialog[open]')) return;
+  const ancien = surnom(d);
+  const champ = el('input', { type: 'text', value: ancien, maxLength: 40, placeholder: 'Par exemple : Ma banque', autocomplete: 'off', enterKeyHint: 'done' });
+  const enregistrer = async texte => {
+    boite.close();
+    if (texte === ancien) return;
+    const changer = t => { surnoms = { ...surnoms }; if (t) surnoms[d.nom] = t; else delete surnoms[d.nom]; montrerFavoris(); };
+    changer(texte);
+    favorisEnCours++;
+    try {
+      await modifierReglages(r => { r.surnoms = { ...r.surnoms }; if (texte) r.surnoms[d.nom] = texte; else delete r.surnoms[d.nom]; });
+    } catch (e) {
+      changer(ancien);
+      erreur(e);
+    } finally { favorisEnCours--; }
+  };
+  const boite = el('dialog', { className: 'question', 'aria-labelledby': 'question' }, el('form', { onsubmit: e => { e.preventDefault(); enregistrer(champ.value.replace(/\s+/g, ' ').trim()); } },
+    el('h2', { id: 'question', textContent: 'Votre nom pour ' + d.titre }),
+    el('label', { className: 'petit' }, 'Il s’affichera entre parenthèses.', champ),
+    el('div', { className: 'actions' }, ancien ? el('button', { type: 'button', className: 'danger', textContent: 'Retirer', onclick: () => enregistrer('') }) : '',
+      el('button', { type: 'button', textContent: 'Annuler', onclick: () => boite.close() }), el('button', { type: 'submit', className: 'fort', textContent: 'Enregistrer' }))));
+  boite.onclose = () => boite.remove();
+  document.body.append(boite);
+  boite.showModal();
+  champ.focus();
 }
 
 function boutonFavori(d) {
@@ -289,16 +333,16 @@ function dessinerDossiers(colonnes) {
   const bouton = d => {
     const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
       'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
-      pastille(d), el('span', { className: 'nom', textContent: d.titre }),
+      pastille(d), nomDomaine(d),
       d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
       el('span', { className: 'petit', textContent: d.total }));
-    return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true) : ligne;
+    return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true, () => nommerDomaine(d)) : ligne;
   };
   const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
   const liste = el('div');
   const dessiner = () => {
     const mot = recherche.value.trim().toLowerCase();
-    const ok = domaines.liste.filter(d => d.nom.toLowerCase().includes(mot))
+    const ok = domaines.liste.filter(d => (d.nom + ' ' + surnom(d)).toLowerCase().includes(mot))
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
     const preferes = ok.filter(d => favoris.has(d.nom)), autres = ok.filter(d => !favoris.has(d.nom));
     const nonLus = autres.filter(d => d.nonLus), lus = autres.filter(d => !d.nonLus);
@@ -344,7 +388,8 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
       el('button', { className: 'retour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
-      el('h1', {}, d.id ? pastille(d) : '', el('span', { textContent: d.titre })), d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
+      el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
+      d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine ? boutonFavori(d) : '',
       d.id ? boutonFichiers(d) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
@@ -402,8 +447,9 @@ async function supprimerMail(m) {
  * Glisser vers la gauche : un peu pour voir le bouton, jusqu'au bout pour l'actionner.
  * agir renvoie vrai si la ligne doit disparaître ; avec demande, il pose d'abord une question.
  */
-function glissable(ligne, nom, agir, demande = false) {
+function glissable(ligne, nom, agir, demande = false, appuiLong = null) {
   const LARGEUR = 104;
+  let minuterie, tenu = false;
   let depart = null, x = 0, finGeste = 0;
   const placer = (n, anime) => {
     x = n;
@@ -429,13 +475,26 @@ function glissable(ligne, nom, agir, demande = false) {
 
   ligne.addEventListener('pointerdown', e => {
     finGeste = 0; // un nouvel appui compte toujours
+    tenu = false;
     if (e.pointerType === 'mouse' || !e.isPrimary) return; // à la souris, le bouton apparaît au survol
     document.querySelectorAll('.glisse.ouverte').forEach(b => { if (b !== boite) b.fermer(); });
     depart = { px: e.clientX, py: e.clientY, x };
+    clearTimeout(minuterie);
+    if (appuiLong && !x) minuterie = setTimeout(tenir, 500);
   });
+  const tenir = () => {
+    clearTimeout(minuterie);
+    if (boite.classList.contains('bouge')) return;
+    tenu = true; // le doigt qui se lève ne doit pas ouvrir le domaine
+    depart = null;
+    appuiLong();
+  };
+  // Clic droit à la souris ; appui long sur Android, qui envoie le même signal.
+  if (appuiLong) ligne.addEventListener('contextmenu', e => { e.preventDefault(); if (!tenu) tenir(); });
   ligne.addEventListener('pointermove', e => {
     if (!depart) return;
     const dx = e.clientX - depart.px, dy = e.clientY - depart.py;
+    if (Math.hypot(dx, dy) > 8) clearTimeout(minuterie);
     if (!boite.classList.contains('bouge')) {
       if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return; // défilement ou simple appui
       boite.classList.add('bouge');
@@ -445,6 +504,7 @@ function glissable(ligne, nom, agir, demande = false) {
     boite.classList.toggle('loin', -x > boite.offsetWidth * .6);
   });
   const finir = annule => {
+    clearTimeout(minuterie);
     if (!depart) return;
     depart = null;
     if (!boite.classList.contains('bouge')) return;
@@ -457,6 +517,7 @@ function glissable(ligne, nom, agir, demande = false) {
   ligne.addEventListener('pointercancel', () => finir(true));
   // Le relâchement du doigt ne doit pas ouvrir le mail ; un appui sur une ligne ouverte la referme.
   ligne.addEventListener('click', e => {
+    if (tenu) { tenu = false; return e.stopImmediatePropagation(); }
     if (Date.now() - finGeste > 350 && !boite.classList.contains('ouverte')) return;
     e.stopImmediatePropagation();
     if (Date.now() - finGeste > 350) fermer();
@@ -542,7 +603,7 @@ function demanderDomaine(d) {
     await essayer(supprimerDomaine)(d);
     boite.close();
   } });
-  const titre = el('h2', { id: 'question', textContent: 'Supprimer ' + d.titre + ' ?' });
+  const titre = el('h2', { id: 'question', textContent: 'Supprimer ' + d.titre + (surnom(d) ? ' (' + surnom(d) + ')' : '') + ' ?' });
   const boite = el('dialog', { className: 'question', 'aria-labelledby': 'question' }, titre,
     el('p', { role: 'status' }, compte),
     el('p', { textContent: nb(d.total, 'mail') + (d.total > 1 ? ' iront' : ' ira') + ' à la corbeille, sauf ceux avec une étoile.' }),
@@ -924,7 +985,10 @@ async function vueFichiers(haut) {
     .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', ''), fixe: !l.name.startsWith('Domaines/') }))
     .sort((a, b) => b.fixe - a.fixe || a.titre.localeCompare(b.titre));
   if (!tous.some(d => d.id === filtre.dossier)) filtre.dossier = ''; // domaine retiré entre-temps
-  const option = d => el('option', { value: d.id, textContent: d.titre });
+  const option = d => {
+    const s = d.fixe ? '' : surnom({ domaine: true, nom: d.titre });
+    return el('option', { value: d.id, textContent: d.titre + (s ? ' (' + s + ')' : '') });
+  };
   const domaine = el('select', { 'aria-label': 'Domaine', onchange: () => { filtre.dossier = domaine.value; chercher(); } },
     el('option', { value: '', textContent: 'Tous les domaines' }), ...tous.filter(d => d.fixe).map(option),
     el('optgroup', { label: 'Domaines et expéditeurs' }, ...tous.filter(d => !d.fixe).map(option)));

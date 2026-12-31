@@ -72,7 +72,8 @@ nav [data-vue=menage][aria-selected=true] { color:var(--vert); }
 .barre { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:14px; }
 .lecture h1 { font-size:17px; font-weight:600; line-height:1.35; }
 .barre h1 { flex:1 1 160px; min-width:0; display:flex; align-items:center; gap:8px; font-size:16px; font-weight:500; }
-.barre h1 span:last-child { min-width:0; }
+.barre h1 .nom { min-width:0; } .surnom { color:var(--accent); font-weight:500; }
+.dossier .nom { display:flex; } .dossier .nom > * { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; flex:0 3 auto; } .dossier .nom > .surnom { flex-shrink:0; max-width:70%; }
 .liste { background:var(--carte); border:1px solid var(--trait); border-radius:10px; overflow:hidden; }
 .mail { display:grid; grid-template-columns:minmax(90px,190px) minmax(0,1fr) auto; gap:12px; width:100%;
   text-align:left; border:0; border-radius:0; background:none; padding:10px 14px; }
@@ -169,3 +170,6 @@ button.icone:hover { background:var(--leger); }
 button.enveloppe { color:var(--doux); }
 .question { width:min(92vw,400px); padding:20px; } .question h2 { margin:0; font-size:17px; color:var(--texte); overflow-wrap:anywhere; }
 .question p { margin:10px 0 18px; } .question .actions { justify-content:flex-end; }
+.question label { display:grid; gap:8px; margin:10px 0 18px; }
+.crayon { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20l1-5L16 4l4 4L9 19zM14 6l4 4'/%3E%3C/svg%3E"); }
+.crayon::before { width:18px; height:18px; }
