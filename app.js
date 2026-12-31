@@ -1225,14 +1225,29 @@ function compterFichiers(id) {
   });
 }
 
-/** Total de toute la boîte, à côté de « Pièces jointes » dans le menu. */
+/** Totaux de toute la boîte, à côté de « Mails » et « Pièces jointes » dans le menu. */
 function compterTout() {
   peindreTotal();
-  if (jeton()) compterFichiers('');
+  if (!jeton()) return;
+  compterFichiers('');
+  compterMails();
 }
+let mailsEnCompte = false;
+async function compterMails() {
+  if (mailsEnCompte) return;
+  mailsEnCompte = true;
+  try { // spam et corbeille ne sont jamais dans cette liste
+    const n = (await identifiants('-in:drafts -label:reglages-mes-mails')).length;
+    if (!jeton()) return;
+    comptes[TOUS_MAILS] = n;
+    garder('comptes', comptes);
+    peindreTotal();
+  } catch (e) { /* le dernier total connu reste affiché */ } finally { mailsEnCompte = false; }
+}
+const TOUS_MAILS = '*mails';
 function peindreTotal() {
-  const n = comptes[''];
-  $('total-fichiers')?.replaceChildren(n === undefined ? '' : n.toLocaleString('fr-FR'));
+  for (const [id, n] of [['total-fichiers', comptes['']], ['total-mails', comptes[TOUS_MAILS]]])
+    $(id)?.replaceChildren(n === undefined ? '' : n.toLocaleString('fr-FR'));
 }
 
 async function totalFichiers(id) {

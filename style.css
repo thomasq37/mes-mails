@@ -257,7 +257,7 @@ button.sortir::before { content:""; width:18px; height:18px; background:currentC
   .nom-en-haut .icone.crayon { order:-3; }
   .nom-en-haut > .petit { order:-1; box-sizing:border-box; flex:0 0 100%; margin-top:-16px; padding-left:36px; }
 }
-@media (min-width:761px) { #total-fichiers:not(:empty) { margin-left:6px; font-weight:400; } }
+@media (min-width:761px) { nav .petit:not(:empty) { margin-left:6px; font-weight:400; } }
 /* Champs assortis aux boutons arrondis */
 .filtres input[type=search] { border-radius:99px; padding-left:16px; -webkit-appearance:none; appearance:none; }
 dialog input, .ecrire input, textarea { border-radius:12px; }
