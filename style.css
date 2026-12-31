@@ -230,3 +230,7 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 @media (min-width:761px) { #tirer { display:none; } }
 @media (prefers-reduced-motion:reduce) { .tourne-rond .fleche { animation-duration:4s; } }
 .etoile-favori { flex:none; color:var(--jaune); font-size:14px; }
+@media (max-width:760px) {
+  button.retour { display:flex; align-items:center; gap:5px; padding-left:9px; }
+  button.retour::before { content:""; width:18px; height:18px; background:currentColor; --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 5l-7 7 7 7'/%3E%3C/svg%3E"); -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
+}

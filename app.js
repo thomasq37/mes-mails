@@ -175,7 +175,7 @@ document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
 });
 
 // ---------- Mails ----------
-const FIXES = { INBOX: 'Boîte de réception', SENT: 'Envoyés' };
+const FIXES = { INBOX: 'Non classés', SENT: 'Envoyés' };
 
 async function lireDomaines(progres, changes) {
   const connus = new Map(changes && domaines ? [...domaines.fixes, ...domaines.liste].map(d => [d.id, d]) : []);
@@ -286,7 +286,7 @@ async function vueMails(colonnes) {
   if (notifie === 'nouveau') nouveauMail(colonnes);
   else if (notifie) {
     colonnes.classList.add('ouvert');
-    ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux domaines').catch(e => {
+    ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux mails').catch(e => {
       lecture.replaceChildren(el('p', { textContent: e.code === 404 ? 'Ce mail n’existe plus.' : e.message }));
     });
   } else if (aOuvrir) {
@@ -298,8 +298,8 @@ async function vueMails(colonnes) {
     reprendre = true;
     colonnes.classList.add('ouvert');
     lecture.append(attendre());
-  } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
-  if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des domaines : ' + n + ' / ' + t);
+  } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
+  if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des expéditeurs : ' + n + ' / ' + t);
   verifier(); // reporte ce qui a changé depuis la dernière visite
   dessinerDossiers(colonnes);
   if (!reprendre || !listeOuverte) return;
@@ -307,7 +307,7 @@ async function vueMails(colonnes) {
   if (frais) return ouvrirListe(colonnes, frais, jetons);
   listeOuverte = dossier = null; // domaine vidé entre-temps
   colonnes.classList.remove('ouvert');
-  lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
+  lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
   dessinerDossiers(colonnes);
 }
 
@@ -419,7 +419,7 @@ function dessinerDossiers(colonnes) {
       el('span', { className: 'petit', textContent: d.total }));
     return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true, () => nommerDomaine(d)) : ligne;
   };
-  const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un domaine', 'aria-label': 'Chercher' });
+  const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un expéditeur', 'aria-label': 'Chercher' });
   recherche.enterKeyHint = 'search';
   const liste = el('div'), partout = el('div');
   const chercher = () => {
@@ -475,7 +475,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
-      el('button', { className: 'retour contour', textContent: 'Domaines', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
+      el('button', { className: 'retour contour', textContent: 'Mails', 'aria-label': 'Mails : retour à la liste', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine ? boutonFavori(d) : '',
@@ -669,7 +669,7 @@ function montrerDomaines(retire) {
     lecture.tour = (lecture.tour || 0) + 1;
     delete lecture.dataset.mode;
     colonnes.classList.remove('ouvert');
-    lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un domaine à gauche.' }));
+    lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
   }
   dessinerDossiers(colonnes);
 }
@@ -813,7 +813,7 @@ function nouveauMail(colonnes) {
   colonnes.classList.add('ouvert');
   if (domaines) dessinerDossiers(colonnes);
   lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { className: 'retour contour', textContent: 'Domaines', onclick: () => colonnes.classList.remove('ouvert') }),
+    el('button', { className: 'retour contour', textContent: 'Mails', 'aria-label': 'Mails : retour à la liste', onclick: () => colonnes.classList.remove('ouvert') }),
     el('h1', { textContent: 'Nouveau mail' })), place);
   lecture.scrollTop = 0;
   formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '' });
@@ -1077,9 +1077,9 @@ async function vueFichiers(haut) {
     const s = d.fixe ? '' : surnom({ domaine: true, nom: d.titre });
     return el('option', { value: d.id, textContent: d.titre + (s ? ' (' + s + ')' : '') });
   };
-  const domaine = el('select', { 'aria-label': 'Domaine', onchange: () => { filtre.dossier = domaine.value; chercher(); } },
-    el('option', { value: '', textContent: 'Tous les domaines' }), ...tous.filter(d => d.fixe).map(option),
-    el('optgroup', { label: 'Domaines et expéditeurs' }, ...tous.filter(d => !d.fixe).map(option)));
+  const domaine = el('select', { 'aria-label': 'Expéditeur', onchange: () => { filtre.dossier = domaine.value; chercher(); } },
+    el('option', { value: '', textContent: 'Tous les expéditeurs' }), ...tous.filter(d => d.fixe).map(option),
+    el('optgroup', { label: 'Expéditeurs' }, ...tous.filter(d => !d.fixe).map(option)));
   domaine.value = filtre.dossier;
   let tour = 0;
   const chercher = async (pageToken = '') => {
@@ -1176,14 +1176,14 @@ async function vueMenage(haut) {
   const li = texte => el('li', { textContent: texte });
   haut.replaceChildren(blocNotifications(), el('h2', { textContent: 'Chaque matin, automatiquement' }), el('ol', {},
     li('Newsletters refusées : désabonnement, mails à la corbeille.'), li('Expéditeurs silencieux depuis un an : vers Anciens.'),
-    li('Boîte de réception : classée par domaine, ou par expéditeur pour Gmail, Yahoo, Orange…'), li('Domaines sans aucun mail : retirés.')),
+    li('Nouveaux mails : classés par expéditeur.'), li('Expéditeurs sans aucun mail : retirés.')),
     el('p', {}, el('a', { className: 'bouton', href: LIEN_MENAGE, target: '_blank', rel: 'noreferrer', textContent: 'Lancer maintenant sur GitHub' })),
     el('p', { className: 'petit', textContent: 'Sur GitHub, cliquez sur « Run workflow ».' }),
     el('h2', { textContent: r ? 'Dernier ménage, ' + date(r.date * 1000, true) : 'Aucun ménage pour l’instant' }),
     r ? el('ul', {}, li(nb(r.newsletters, 'mail') + ' de newsletters à la corbeille'),
       li(nb(r.archives, 'mail') + ' vers Anciens' + (r.expediteurs.length ? ' : ' + r.expediteurs.slice(0, 15).join(', ') +
         (r.expediteurs.length > 15 ? ' et ' + (r.expediteurs.length - 15) + ' autres' : '') : '')),
-      li(nb(r.classes, 'mail') + ' classés'), li(r.vides.length ? 'Domaines vides retirés : ' + r.vides.join(', ') : 'Aucun domaine vide')) : '');
+      li(nb(r.classes, 'mail') + ' classés'), li(r.vides.length ? 'Expéditeurs vides retirés : ' + r.vides.join(', ') : 'Aucun expéditeur vide')) : '');
 }
 
 // ---------- Départ ----------
