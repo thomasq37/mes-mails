@@ -134,6 +134,7 @@ async function demarrer() {
     $('connexion').hidden = true;
     $('app').hidden = false;
     onglet(sessionStorage.getItem('mail') ? 'mails' : sessionStorage.getItem('vue') || 'mails');
+    dessinerRangements();
     majBulle();
     reglagesLus = chargerFavoris();
   } catch (e) { montrerConnexion(e.message); }
@@ -407,11 +408,29 @@ function pastille(d) {
   return el('span', { className: 'pastille t' + n % 8, 'data-lettre': (d.nom.match(/[\p{L}\p{N}]/u) || ['#'])[0].toUpperCase(), 'aria-hidden': 'true' });
 }
 
+/** Sur téléphone, Non classés, Envoyés et Anciens sont dans le menu plutôt qu'en tête de liste. */
+function dessinerRangements() {
+  $('rangements')?.replaceChildren(...[['INBOX', FIXES.INBOX], ['SENT', FIXES.SENT], ['anciens', 'Anciens']].map(([cle, titre]) => {
+    const connu = domaines?.fixes.find(d => d.titre === titre);
+    return el('button', { className: cle.toLowerCase(), onclick: essayer(async () => {
+      if (vue !== 'mails' || !domaines || !zone.querySelector('.dossiers input')) {
+        listeOuverte = dossier = null;
+        await onglet('mails');
+      }
+      const d = domaines?.fixes.find(x => x.titre === titre), colonnes = zone.querySelector('.colonnes');
+      if (vue !== 'mails' || !domaines || !colonnes) return; // autre rubrique choisie entre-temps
+      if (!d) return dire('Aucun mail ici.');
+      await ouvrirListe(colonnes, d);
+    }) }, el('span', { className: 'nom', textContent: titre }), connu?.total ? el('span', { className: 'petit', textContent: connu.total }) : '');
+  }));
+}
+
 function dessinerDossiers(colonnes) {
+  dessinerRangements();
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
   const actif = document.activeElement, curseur = cote.contains(actif) && actif.type === 'search' ? actif.selectionStart : null;
   const bouton = d => {
-    const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : ''), title: d.titre,
+    const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : '') + (d.domaine ? '' : ' rangement' + (d.id === 'INBOX' && d.nonLus ? ' attend' : '')), title: d.titre,
       'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
       pastille(d), nomDomaine(d),
       d.nonLus && d.domaine && favoris.has(d.nom) ? el('span', { className: 'etoile-favori', role: 'img', 'aria-label': 'Favori', textContent: '★' }) : '',
