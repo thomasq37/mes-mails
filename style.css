@@ -189,7 +189,8 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
   button.ecrire-bouton { position:fixed; right:18px; bottom:max(22px, env(safe-area-inset-bottom)); z-index:4; width:58px; min-height:58px; box-shadow:0 4px 14px #0004; }
   .ecrire-bouton::before { width:24px; height:24px; }
   .dossiers { padding-bottom:98px; }
-  body:has(.colonnes:not(.ouvert) .ecrire-bouton) #message { bottom:94px; }
+  /* À gauche du crayon, à la même hauteur que lui */
+  body:has(.colonnes:not(.ouvert) .ecrire-bouton) #message { left:14px; right:88px; bottom:max(22px, env(safe-area-inset-bottom)); transform:none; width:auto; max-width:none; min-height:58px; box-sizing:border-box; padding:8px 10px 8px 16px; }
 }
 /* Rubriques : onglets sur grand écran, menu caché sur téléphone */
 #menu, #titre { display:none; }
@@ -262,3 +263,10 @@ button.sortir::before { content:""; width:18px; height:18px; background:currentC
 /* Champs assortis aux boutons arrondis */
 .filtres input[type=search] { border-radius:99px; padding-left:16px; -webkit-appearance:none; appearance:none; }
 dialog input, .ecrire input, textarea { border-radius:12px; }
+#message:not(:empty) { display:flex; align-items:center; border-radius:20px; }
+#message .annonce { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+#message strong, #message .suite { display:block; }
+#message strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+#message .suite { font-size:14px; line-height:1.3; }
+#message .qui { display:block; max-width:96px; margin:auto; overflow:hidden; text-overflow:ellipsis; font-size:13px; font-weight:400; line-height:1.2; }
+#message button { flex:none; min-height:38px; margin-left:10px; white-space:nowrap; }

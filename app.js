@@ -14,8 +14,10 @@ function el(balise, props, ...enfants) {
   e.append(...enfants.filter(x => x !== null && x !== undefined && x !== ''));
   return e;
 }
-function dire(texte, action, duree = 6000) {
-  $('message').replaceChildren(texte, action ? el('button', { textContent: action.nom, onclick: () => { $('message').textContent = ''; action.faire(); } }) : '');
+/** « nom » : expéditeur concerné, coupé par … s'il manque de place, avec le texte en dessous. */
+function dire(texte, action, duree = 6000, nom = '') {
+  if (!texte) $('message').replaceChildren();
+  else $('message').replaceChildren(el('span', { className: 'annonce' }, nom ? el('strong', { textContent: nom }) : '', nom ? ' ' : '', nom ? el('span', { className: 'suite', textContent: texte }) : texte), action ? el('button', { onclick: () => { $('message').textContent = ''; action.faire(); } }, action.nom, action.qui ? ' ' : '', action.qui ? el('span', { className: 'qui', textContent: action.qui }) : '') : '');
   clearTimeout(minuteur);
   minuteur = setTimeout(() => $('message').textContent = '', duree);
 }
@@ -795,7 +797,7 @@ function supprimerDomaine(d) {
         if (anciens) anciens = anciens.filter(x => x.id !== d.id);
       }
     } catch (e) { if (e instanceof Expiree) throw e; } // les mails sont partis ; un libellé vide sera retiré par le ménage
-    if (annulables.at(-1) === job && $('message').firstChild?.textContent.startsWith(d.titre + ' supprimé')) annoncer(job);
+    if (annulables.at(-1) === job && $('message').textContent.startsWith(d.titre + ' supprimé')) annoncer(job);
   });
 }
 
@@ -820,8 +822,8 @@ function retirerAnnulable(job) {
 
 function annoncer(job) {
   const n = job.ids.length || job.d.total, pieces = job.ids.reduce((t, m) => t + (fichiersParMail[m] || 0), 0);
-  dire(job.d.titre + ' supprimé (' + nb(n, 'mail') + (pieces ? ', ' + nb(pieces, 'fichier') : '') + ').' + (job.etoiles ? ' Ceux avec une étoile sont restés.' : ''),
-    { nom: 'Annuler', faire: () => annulerSuppression(job) }, 12000);
+  dire('supprimé (' + nb(n, 'mail') + (pieces ? ', ' + nb(pieces, 'fichier') : '') + ').' + (job.etoiles ? ' Ceux avec une étoile sont restés.' : ''),
+    { nom: 'Annuler', faire: () => annulerSuppression(job) }, 12000, job.d.titre);
 }
 
 function annulerSuppression(job) {
@@ -831,7 +833,7 @@ function annulerSuppression(job) {
     partis.delete(d.id);
     montrerDomaines();
     const avant = annulables.at(-1); // après une série, on peut remonter plus loin
-    dire(d.titre + ' est revenu.', avant ? { nom: 'Annuler aussi ' + avant.d.titre, faire: () => annulerSuppression(avant) } : null, avant ? 12000 : 6000);
+    dire('est revenu.', avant ? { nom: 'Annuler aussi', qui: avant.d.titre, faire: () => annulerSuppression(avant) } : null, avant ? 12000 : 6000, d.titre);
   };
   if (job.etat === 'attente') { job.etat = 'annule'; return revenu(); }
   dire('Remise en place…');
