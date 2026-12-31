@@ -582,7 +582,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
-    lecture.replaceChildren(el('div', { className: 'barre' },
+    lecture.replaceChildren(el('div', { className: 'barre nom-en-haut' },
       el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',

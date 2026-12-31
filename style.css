@@ -250,3 +250,10 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 .dossiers .barre { margin-bottom:10px; }
 button.sortir { display:flex; align-items:center; gap:5px; padding-left:9px; }
 button.sortir::before { content:""; width:18px; height:18px; background:currentColor; --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 5l-7 7 7 7'/%3E%3C/svg%3E"); -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
+/* Téléphone : le nom et l'adresse sur leur ligne, les boutons dessous */
+@media (max-width:760px) {
+  .nom-en-haut::before { content:""; order:-2; flex:0 0 100%; margin-bottom:-8px; }
+  .nom-en-haut h1 { order:-4; flex:1 1 0; }
+  .nom-en-haut .icone.crayon { order:-3; }
+  .nom-en-haut > .petit { order:-1; box-sizing:border-box; flex:0 0 100%; margin-top:-16px; padding-left:36px; }
+}
