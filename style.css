@@ -196,12 +196,11 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 #actualiser { order:1; } #quitter { order:2; }
 @media (max-width:760px) {
   header { min-height:50px; padding:0 6px; gap:4px; border-bottom-color:transparent; }
-  header > #menu, header > #actualiser { display:grid; place-items:center; width:42px; min-height:42px; margin:0; padding:0; border:0; border-radius:50%; background:none; color:var(--doux); }
-  #menu:active, #actualiser:active { background:var(--leger); }
-  #menu::before, #actualiser::before, #tiroir button::before { content:""; width:22px; height:22px; background:currentColor; -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
+  header > #menu { display:grid; place-items:center; width:42px; min-height:42px; margin:0; padding:0; border:0; border-radius:50%; background:none; color:var(--doux); }
+  #menu:active { background:var(--leger); }
+  #menu::before, #tiroir button::before, .fleche { content:""; width:22px; height:22px; background:currentColor; -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
   #menu { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M4 12h11M4 17h16'/%3E%3C/svg%3E"); }
-  #actualiser { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5'/%3E%3C/svg%3E"); }
-  #actualiser span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  #actualiser, .fleche { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5'/%3E%3C/svg%3E"); }
   #titre { display:block; margin-right:auto; font-size:17px; font-weight:600; }
   #tiroir { display:none; position:fixed; inset:54px auto auto 8px; width:264px; margin:0; padding:8px; border:1px solid var(--trait); border-radius:18px; background:var(--carte); color:var(--texte); box-shadow:0 12px 34px #0003; }
   #tiroir:popover-open { display:block; animation:ouvrir .16s ease-out; }
@@ -210,7 +209,8 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
   #tiroir button { display:flex; align-items:center; gap:14px; width:100%; min-height:48px; padding:0 14px; border:0; border-radius:12px; background:none; color:var(--texte); font-weight:500; text-align:left; }
   #tiroir nav button::before { background:var(--teinte); }
   #tiroir nav button[aria-selected=true] { background:var(--leger); color:var(--accent); font-weight:600; }
-  #tiroir #quitter { margin-top:8px; color:var(--doux); }
+  #tiroir #actualiser, #tiroir #quitter { color:var(--doux); } #tiroir #actualiser { margin-top:2px; } #tiroir #quitter { margin-top:8px; }
+  html { overscroll-behavior-y:none; }
   #tiroir #quitter::after { content:""; position:absolute; left:20px; right:20px; margin-top:-56px; border-top:1px solid var(--trait); }
   [data-vue=mails] { --teinte:var(--accent); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18v12H3zM3 7l9 7 9-7'/%3E%3C/svg%3E"); }
   [data-vue=fichiers] { --teinte:var(--violet); --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.700l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.400L14.5 7'/%3E%3C/svg%3E"); }
@@ -220,3 +220,12 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 }
 @keyframes ouvrir { from { opacity:0; transform:translateY(-6px) scale(.98); } }
 @media (prefers-reduced-motion:reduce) { #tiroir { animation:none !important; } }
+/* Rond qui descend quand on tire la page vers le bas */
+#tirer { position:fixed; left:50%; top:-10px; z-index:3; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; background:var(--carte); color:var(--doux); box-shadow:0 3px 12px #0003; opacity:0; transform:translate(-50%, 0); pointer-events:none; }
+#tirer.anime { transition:transform .2s, opacity .2s; }
+#tirer.pret { color:var(--accent); }
+.tourne-rond .fleche { animation:tour .8s linear infinite; }
+.dit { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+@keyframes tour { to { transform:rotate(360deg); } }
+@media (min-width:761px) { #tirer { display:none; } }
+@media (prefers-reduced-motion:reduce) { .tourne-rond .fleche { animation-duration:4s; } }

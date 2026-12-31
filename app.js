@@ -56,6 +56,66 @@ $('quitter').onclick = () => {
 };
 $('actualiser').onclick = () => { domaines = null; onglet(vue); };
 
+// ---------- Tirer vers le bas pour actualiser (téléphone) ----------
+(() => {
+  const SEUIL = 64, rond = el('div', { id: 'tirer', role: 'status' }, el('span', { className: 'fleche' }), el('span', { className: 'dit' }));
+  document.body.append(rond);
+  let depart = null, tire = false, y = 0, occupe = false;
+  const placer = (n, anime) => {
+    y = n;
+    rond.classList.toggle('anime', !!anime);
+    rond.classList.toggle('pret', n >= SEUIL);
+    rond.style.transform = 'translate(-50%, ' + n + 'px)';
+    rond.style.opacity = Math.min(1, n / 40);
+    rond.firstChild.style.rotate = n * 4 + 'deg';
+  };
+  const actualiser = async () => {
+    occupe = true;
+    placer(SEUIL, true);
+    rond.classList.add('tourne-rond');
+    rond.lastChild.textContent = 'Actualisation…';
+    const pause = new Promise(r => setTimeout(r, 600)); // le temps de voir que c'est fait
+    try {
+      if (vue === 'mails' && domaines && histoire) {
+        echecVerification = null;
+        await verifier();
+        if (echecVerification) erreur(echecVerification);
+      } else {
+        domaines = null;
+        await onglet(vue);
+      }
+    } catch (e) { erreur(e); }
+    await pause;
+    rond.classList.remove('tourne-rond');
+    rond.lastChild.textContent = '';
+    placer(0, true);
+    occupe = false;
+  };
+  zone.addEventListener('touchstart', e => {
+    // Jamais pendant l'écriture d'un mail, une question ou un menu ouvert.
+    depart = !occupe && e.touches.length === 1 && scrollY <= 0 && innerWidth <= 760 && !document.querySelector('.ecrire, dialog[open], .glisse.ouverte')
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    tire = false;
+  }, { passive: true });
+  zone.addEventListener('touchmove', e => {
+    if (!depart) return;
+    const dx = e.touches[0].clientX - depart.x, dy = e.touches[0].clientY - depart.y;
+    if (!tire) {
+      if (Math.hypot(dx, dy) < 6) return;
+      if (e.touches.length > 1 || dy < Math.abs(dx) * 1.3 || document.querySelector('dialog[open]')) { depart = null; return; } // défilement, glissement ou appui long
+      tire = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    placer(Math.max(0, Math.min(96, dy * .5)));
+  }, { passive: false });
+  const finir = annule => {
+    if (depart && tire) { if (!annule && y >= SEUIL) actualiser(); else placer(0, true); }
+    depart = null;
+  };
+  zone.addEventListener('touchend', () => finir(false));
+  zone.addEventListener('touchcancel', () => finir(true));
+})();
+
 /** Mail touché dans une notification : gardé le temps d'une éventuelle connexion. */
 function ouvrirDepuisNotification(id) {
   sessionStorage.setItem('mail', id);
@@ -140,6 +200,7 @@ async function lireDomaines(progres, changes) {
 let vides = new Set(), verification = null, encore = false, derniereVerification = 0;
 
 /** Demande à Gmail ce qui a changé depuis la dernière fois, et ne relit que cela. */
+let echecVerification = null;
 function verifier() {
   if (verification) { encore = true; return verification; }
   derniereVerification = Date.now();
@@ -180,7 +241,7 @@ function verifier() {
       histoire = suite;
       garderEntetes();
     } while (encore);
-  })().catch(e => { if (e instanceof Expiree) erreur(e); }) // sinon, on réessaiera à la prochaine occasion
+  })().catch(e => { echecVerification = e; if (e instanceof Expiree) erreur(e); }) // sinon, on réessaiera à la prochaine occasion
     .finally(() => { verification = null; });
   return verification;
 }
