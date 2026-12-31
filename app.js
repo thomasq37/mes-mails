@@ -84,7 +84,7 @@ async function onglet(v) {
   sessionStorage.setItem('vue', vue);
   document.querySelectorAll('[role=tab]').forEach(b => {
     b.setAttribute('aria-selected', b.dataset.vue === vue);
-    if (b.dataset.vue === vue && $('titre')) $('titre').textContent = b.textContent;
+    if (b.dataset.vue === vue && $('titre')) $('titre').textContent = vue === 'mails' ? '' : b.textContent;
   });
   const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
   zone.replaceChildren(haut);
