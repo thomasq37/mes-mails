@@ -48,7 +48,7 @@ function oublierJeton() {
 // ---------- Requêtes ----------
 // Gmail accorde 6 000 points par minute. On compte les nôtres pour ralentir avant la limite,
 // et le travail de fond en laisse toujours la moitié à ce que la personne demande.
-const FENETRE = 60000, PAUSE = 8000, MAX_POINTS = 5400, MAX_FOND = 2400;
+const FENETRE = 60000, PAUSE = 8000, MAX_POINTS = 5400, MAX_FOND = 2400, MAX_COMPTE = 4400;
 let depenses = [], reposJusque = 0;
 try { depenses = JSON.parse(sessionStorage.getItem('depenses')) || []; } catch (e) { /* repart de zéro */ }
 
@@ -64,7 +64,7 @@ async function reserver(points, fond) {
   for (let prevenu = false; ;) {
     const t = Date.now();
     depenses = depenses.filter(([d]) => d > t - FENETRE);
-    const total = depenses.reduce((n, [, c]) => n + c, 0), max = fond ? MAX_FOND : MAX_POINTS;
+    const total = depenses.reduce((n, [, c]) => n + c, 0), max = fond === 'compte' ? MAX_COMPTE : fond ? MAX_FOND : MAX_POINTS;
     if (t >= reposJusque && (total + points <= max || !depenses.length)) {
       const tranche = t - t % 1000, derniere = depenses.at(-1); // une entrée par seconde suffit
       if (derniere && derniere[0] === tranche + 999) derniere[1] += points; else depenses.push([tranche + 999, points]);

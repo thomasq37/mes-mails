@@ -44,7 +44,8 @@ $('quitter').onclick = () => {
   localStorage.removeItem('favoris');
   localStorage.removeItem('fichiers');
   fichiersParMail = {};
-  derniersComptes.clear();
+  localStorage.removeItem('comptes');
+  comptes = {};
   favoris = new Set();
   location.reload();
 };
@@ -752,39 +753,71 @@ function estLogo(p) {
 // ---------- Nombre de pièces jointes d'un domaine ----------
 let fichiersParMail = {}; // gardé sur l'appareil : seuls les nouveaux mails sont à lire
 try { fichiersParMail = JSON.parse(localStorage.getItem('fichiers')) || {}; } catch (e) { /* recompté */ }
-const derniersComptes = new Map();
+let comptes = {}; // dernier résultat complet de chaque domaine
+try { comptes = JSON.parse(localStorage.getItem('comptes')) || {}; } catch (e) { /* recompté */ }
+const enCompte = new Map(); // calculs en cours : ils continuent si on quitte le domaine
+const garder = (cle, valeur) => { try { localStorage.setItem(cle, JSON.stringify(valeur)); } catch (e) { /* plus de place : recompté la prochaine fois */ } };
 
 function boutonFichiers(d) {
   const b = el('button', { className: 'violet', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } });
-  const montrer = (n, fini) => {
-    b.textContent = 'Pièces jointes' + (n === undefined ? '' : ' (' + n + (fini ? '' : '…') + ')');
-    b.classList.toggle('aucune', n === 0 && fini);
-  };
-  montrer(derniersComptes.get(d.id), true); // évite un clignotement quand la liste se redessine
-  if (d.domaine) compterFichiers(d, b, montrer).catch(e => {
-    montrer(); // jamais de chiffre faux : on pourrait supprimer le domaine en s'y fiant
-    if (e instanceof Expiree) erreur(e);
-  });
+  if (d.domaine) {
+    b.dataset.compte = d.id;
+    compterFichiers(d.id);
+  }
+  peindreCompte(b, d.id);
   return b;
 }
 
-async function compterFichiers(d, b, montrer) {
-  const connu = derniersComptes.has(d.id);
-  const ids = await identifiants('has:attachment -in:drafts', d.id);
-  const reste = ids.filter(id => fichiersParMail[id] === undefined);
-  const total = () => ids.reduce((n, id) => n + (fichiersParMail[id] || 0), 0);
+/** Affiche un chiffre définitif, ou un rond qui tourne : jamais un résultat partiel. */
+function peindreCompte(b, id) {
+  const n = b.dataset.compte ? comptes[id] : undefined, calcul = n === undefined && enCompte.has(id);
+  b.replaceChildren('Pièces jointes' + (n === undefined ? '' : ' (' + n + ')'), calcul ? el('span', { className: 'tourne', 'aria-hidden': 'true' }) : '');
+  b.setAttribute('aria-busy', calcul);
+  b.classList.toggle('aucune', n === 0);
+}
+const boutonsCompte = id => [...document.querySelectorAll('[data-compte]')].filter(b => b.dataset.compte === id);
+
+function compterFichiers(id) {
+  const deja = enCompte.get(id);
+  if (deja) { deja.encore = true; return; } // un mail a pu arriver pendant le calcul
+  const suivi = { encore: true };
+  enCompte.set(id, suivi);
+  (async () => {
+    for (let echecs = 0; suivi.encore;) {
+      suivi.encore = false;
+      try {
+        const n = await totalFichiers(id);
+        if (!jeton()) return;
+        comptes[id] = n;
+        garder('comptes', comptes);
+        boutonsCompte(id).forEach(b => peindreCompte(b, id));
+      } catch (e) {
+        if (e instanceof Expiree) { if (boutonsCompte(id).length) erreur(e); return; }
+        if (++echecs < 4) { await pause(PAUSE * echecs); suivi.encore = true; continue; }
+        // Un ancien zéro n'est plus sûr : on pourrait supprimer le domaine en s'y fiant.
+        if (comptes[id] === 0) delete comptes[id];
+      }
+    }
+  })().finally(() => {
+    enCompte.delete(id);
+    boutonsCompte(id).forEach(b => peindreCompte(b, id));
+  });
+}
+
+async function totalFichiers(id) {
+  const ids = await identifiants('has:attachment -in:drafts', id);
+  const reste = ids.filter(m => fichiersParMail[m] === undefined);
   while (reste.length) {
-    if (!b.isConnected) return; // domaine quitté : la suite sera comptée à la prochaine visite
-    await Promise.all(reste.splice(0, 5).map(async id => {
-      try { fichiersParMail[id] = parties((await lireStructure(id, true)).payload).filter(p => jointe(p) && !estLogo(p)).length; } catch (e) {
+    // Prioritaire tant que le domaine est à l'écran, en fond sinon.
+    const rang = boutonsCompte(id).length ? 'compte' : true;
+    await Promise.all(reste.splice(0, 5).map(async m => {
+      try { fichiersParMail[m] = parties((await lireStructure(m, rang)).payload).filter(p => jointe(p) && !estLogo(p)).length; } catch (e) {
         if (e.code !== 404) throw e; // supprimé entre-temps : il ne compte plus
       }
     }));
-    if (reste.length && !connu) montrer(total(), false);
-    try { localStorage.setItem('fichiers', JSON.stringify(fichiersParMail)); } catch (e) { /* plus de place : recompté la prochaine fois */ }
+    if (jeton()) garder('fichiers', fichiersParMail);
   }
-  derniersComptes.set(d.id, total());
-  montrer(total(), true);
+  return ids.reduce((n, m) => n + (fichiersParMail[m] || 0), 0);
 }
 
 async function vueFichiers(haut) {
