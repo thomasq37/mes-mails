@@ -247,3 +247,6 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 @keyframes coche { from { transform:scale(.4); opacity:0; } 60% { transform:scale(1.15); } }
 @media (prefers-reduced-motion:reduce) { .fait .fleche { animation:none; } }
 @media (max-width:760px) { .barre h1 { flex-basis:100px; } .barre .retour, .barre .etoile { box-sizing:border-box; min-width:5.9em; justify-content:center; padding-left:8px; padding-right:8px; } }
+.dossiers .barre { margin-bottom:10px; }
+button.sortir { display:flex; align-items:center; gap:5px; padding-left:9px; }
+button.sortir::before { content:""; width:18px; height:18px; background:currentColor; --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 5l-7 7 7 7'/%3E%3C/svg%3E"); -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }

@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 const zone = $('contenu');
 const VUES = { mails: vueMails, fichiers: vueFichiers, newsletters: vueNewsletters, menage: vueMenage };
 let vue = 'mails', domaines = null, dossier = null, aOuvrir = '', minuteur;
+let anciens = null, dansAnciens = false; // expéditeurs rangés dans Anciens, lus à la première ouverture
+const tousDossiers = () => domaines ? [...domaines.fixes, ...domaines.liste, ...(anciens || [])] : [];
 let listeOuverte = null; // domaine ou recherche à retrouver en revenant sur Mails
 let filtre = { recherche: '', type: '', logos: false, dossier: '' };
 
@@ -184,12 +186,74 @@ document.addEventListener('click', e => {
   e.stopImmediatePropagation();
 }, true);
 document.querySelectorAll('[role=tab]').forEach(b => b.onclick = () => {
-  if (b.dataset.vue === 'mails' && vue === 'mails') listeOuverte = dossier = null; // second appui : retour aux domaines
+  if (b.dataset.vue === 'mails' && vue === 'mails') { listeOuverte = dossier = null; dansAnciens = false; } // second appui : retour aux domaines
   onglet(b.dataset.vue);
 });
 
 // ---------- Mails ----------
 const FIXES = { INBOX: 'Non classés', SENT: 'Envoyés' };
+
+/** Expéditeurs d'Anciens : un libellé chacun, posé chaque nuit par le ménage. */
+async function lireAnciens(progres, changes) {
+  const connus = new Map((anciens || []).map(d => [d.id, d])), r = [];
+  const voulus = (await libelles()).filter(l => l.name.startsWith('Anciens/') && l.name !== 'Anciens/Pièces jointes');
+  for (let i = 0; i < voulus.length; i += 25) { // par lots : Gmail limite les demandes simultanées
+    progres(i, voulus.length);
+    r.push(...await Promise.all(voulus.slice(i, i + 25).map(async l => {
+      if (changes && !changes.has(l.id)) return connus.get(l.id);
+      let d = {};
+      try { d = await gmail('labels/' + l.id); } catch (e) { if (e.code !== 404) throw e; }
+      const nom = l.name.slice(8);
+      return { id: l.id, nom, titre: nom, domaine: true, ancien: true, nonLus: d.messagesUnread || 0, total: d.messagesTotal || 0 };
+    })));
+  }
+  anciens = r.filter(d => d?.total).sort((a, b) => a.nom.localeCompare(b.nom));
+}
+
+const estAnciens = d => !d.domaine && d.nom === 'Anciens';
+
+/** Anciens s'ouvre sur ses expéditeurs, ou sur tous les mails tant que le ménage ne les a pas rangés. */
+async function ouvrirAnciens(colonnes) {
+  const cote = colonnes.firstChild;
+  dansAnciens = true;
+  listeOuverte = dossier = null;
+  viderLecture(colonnes);
+  if (!anciens) {
+    cote.replaceChildren(attendre());
+    try { await lireAnciens((n, t) => cote.firstChild.textContent = 'Lecture des anciens : ' + n + ' / ' + t); } catch (e) {
+      dansAnciens = false;
+      if (colonnes.isConnected) dessinerDossiers(colonnes);
+      throw e;
+    }
+    if (!dansAnciens || !colonnes.isConnected) return;
+  } else if (cote.querySelector('input')) cote.querySelector('input').value = '';
+  if (!anciens.length) {
+    dansAnciens = false;
+    dessinerDossiers(colonnes);
+    return ouvrirListe(colonnes, domaines.fixes.find(estAnciens));
+  }
+  dessinerDossiers(colonnes);
+  cote.scrollTop = 0;
+  scrollTo(0, 0);
+}
+
+function quitterAnciens(colonnes) {
+  dansAnciens = false;
+  listeOuverte = dossier = null;
+  viderLecture(colonnes);
+  colonnes.firstChild.querySelector('input').value = '';
+  dessinerDossiers(colonnes);
+  colonnes.firstChild.scrollTop = 0;
+  scrollTo(0, 0);
+}
+
+function viderLecture(colonnes) {
+  const lecture = colonnes.lastChild;
+  lecture.tour = (lecture.tour || 0) + 1;
+  delete lecture.dataset.mode;
+  colonnes.classList.remove('ouvert');
+  lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
+}
 
 async function lireDomaines(progres, changes) {
   const connus = new Map(changes && domaines ? [...domaines.fixes, ...domaines.liste].map(d => [d.id, d]) : []);
@@ -208,6 +272,7 @@ async function lireDomaines(progres, changes) {
   const lus = details.filter(Boolean);
   domaines = { fixes: lus.filter(d => !d.domaine).sort((a, b) => !!FIXES[b.id] - !!FIXES[a.id] || a.id.localeCompare(b.id)),
     liste: lus.filter(d => d.domaine && d.total) };
+  if (anciens && (changes || dansAnciens)) await lireAnciens(() => {}, changes); else anciens = null;
 }
 
 // ---------- Mise à jour automatique ----------
@@ -267,7 +332,7 @@ function redessiner() {
   if (!colonnes.firstChild.querySelector('.glisse.ouverte, .glisse.bouge')) dessinerDossiers(colonnes);
   const lecture = colonnes.lastChild;
   if (lecture.dataset.mode !== 'liste' || !listeOuverte || lecture.querySelector('.confirmer, .glisse.ouverte, .glisse.bouge')) return;
-  const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
+  const { d, jetons } = listeOuverte, frais = d.q ? d : tousDossiers().find(x => x.id === d.id);
   if (frais) ouvrirListe(colonnes, frais, jetons, true);
 }
 
@@ -314,10 +379,15 @@ async function vueMails(colonnes) {
     lecture.append(attendre());
   } else lecture.append(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
   if (!domaines) await lireDomaines((n, t) => cote.firstChild.textContent = 'Lecture des expéditeurs : ' + n + ' / ' + t);
+  if (listeOuverte?.d.ancien && !anciens) { // place retrouvée après une reconnexion
+    await lireAnciens((n, t) => { if (cote.firstChild) cote.firstChild.textContent = 'Lecture des anciens : ' + n + ' / ' + t; });
+    dansAnciens = true;
+  }
+  if (!anciens?.length) dansAnciens = false;
   verifier(); // reporte ce qui a changé depuis la dernière visite
   dessinerDossiers(colonnes);
   if (!reprendre || !listeOuverte) return;
-  const { d, jetons } = listeOuverte, frais = d.q ? d : [...domaines.fixes, ...domaines.liste].find(x => x.id === d.id);
+  const { d, jetons } = listeOuverte, frais = d.q ? d : tousDossiers().find(x => x.id === d.id);
   if (frais) return ouvrirListe(colonnes, frais, jetons);
   listeOuverte = dossier = null; // domaine vidé entre-temps
   colonnes.classList.remove('ouvert');
@@ -428,11 +498,14 @@ function dessinerRangements() {
     return el('button', { className: cle.toLowerCase(), onclick: essayer(async () => {
       if (vue !== 'mails' || !domaines || !zone.querySelector('.dossiers input')) {
         listeOuverte = dossier = null;
+        dansAnciens = false;
         await onglet('mails');
       }
       const d = domaines?.fixes.find(x => x.titre === titre), colonnes = zone.querySelector('.colonnes');
       if (vue !== 'mails' || !domaines || !colonnes) return; // autre rubrique choisie entre-temps
       if (!d) return dire('Aucun mail ici.');
+      if (estAnciens(d)) return ouvrirAnciens(colonnes);
+      dansAnciens = false;
       await ouvrirListe(colonnes, d);
     }) }, el('span', { className: 'nom', textContent: titre }), connu?.total ? el('span', { className: 'petit', textContent: connu.total }) : '');
   }));
@@ -443,27 +516,28 @@ function dessinerDossiers(colonnes) {
   const cote = colonnes.firstChild, ancien = cote.querySelector('input')?.value || '', haut = cote.scrollTop;
   const actif = document.activeElement, curseur = cote.contains(actif) && actif.type === 'search' ? actif.selectionStart : null;
   const bouton = d => {
-    const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : '') + (d.domaine ? '' : ' rangement' + (d.id === 'INBOX' && d.nonLus ? ' attend' : '')), title: d.titre,
-      'aria-current': String(d.id === dossier), onclick: () => ouvrirListe(colonnes, d) },
-      pastille(d), nomDomaine(d),
-      d.nonLus && d.domaine && favoris.has(d.nom) ? el('span', { className: 'etoile-favori', role: 'img', 'aria-label': 'Favori', textContent: '★' }) : '',
+    const ligne = el('button', { className: 'dossier' + (d.nonLus ? ' nonlu' : '') + (d.domaine ? '' : ' rangement' + ((d.id === 'INBOX' && d.nonLus) || dansAnciens ? ' attend' : '')), title: d.titre,
+      'aria-current': String(d.id === dossier), onclick: () => estAnciens(d) && !dansAnciens ? essayer(ouvrirAnciens)(colonnes) : ouvrirListe(colonnes, d) },
+      pastille(d), estAnciens(d) && dansAnciens ? el('span', { className: 'nom', textContent: 'Tous les anciens' }) : nomDomaine(d),
+      d.nonLus && d.domaine && !d.ancien && favoris.has(d.nom) ? el('span', { className: 'etoile-favori', role: 'img', 'aria-label': 'Favori', textContent: '★' }) : '',
       d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
       el('span', { className: 'petit', textContent: d.total }));
     return d.domaine ? glissable(ligne, d.titre, () => demanderDomaine(d), true, () => nommerDomaine(d)) : ligne;
   };
-  const recherche = el('input', { type: 'search', value: ancien, placeholder: 'Chercher un mail ou un expéditeur', 'aria-label': 'Chercher' });
+  const recherche = el('input', { type: 'search', value: ancien, placeholder: dansAnciens ? 'Chercher dans les anciens' : 'Chercher un mail ou un expéditeur', 'aria-label': 'Chercher' });
   recherche.enterKeyHint = 'search';
   const liste = el('div'), partout = el('div');
   const chercher = () => {
     const q = recherche.value.trim();
-    if (q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q });
+    if (q) ouvrirListe(colonnes, { titre: 'Recherche : ' + q, q: dansAnciens ? 'label:Anciens (' + q + ')' : q });
   };
   const dessiner = () => {
     const mot = recherche.value.trim().toLowerCase();
     partout.replaceChildren(mot ? el('button', { className: 'dossier partout', onclick: chercher }, el('span', { className: 'pastille loupe', 'aria-hidden': 'true' }),
-      el('span', { className: 'nom' }, el('span', { textContent: 'Chercher « ' + recherche.value.trim() + ' » dans les mails' }))) : '');
-    const ok = domaines.liste.filter(d => (d.nom + ' ' + surnom(d)).toLowerCase().includes(mot))
+      el('span', { className: 'nom' }, el('span', { textContent: 'Chercher « ' + recherche.value.trim() + ' » dans les ' + (dansAnciens ? 'anciens' : 'mails') }))) : '');
+    const ok = (dansAnciens ? anciens : domaines.liste).filter(d => (d.nom + ' ' + surnom(d)).toLowerCase().includes(mot))
       .sort((a, b) => b.nonLus - a.nonLus || a.nom.localeCompare(b.nom));
+    if (dansAnciens) return liste.replaceChildren(...(ok.length ? ok.sort((a, b) => a.nom.localeCompare(b.nom)).map(bouton) : [el('p', { className: 'petit', textContent: 'Aucun expéditeur trouvé.' })]));
     // Un favori avec des non lus monte dans le premier groupe, en tête et avec son étoile.
     const nonLus = ok.filter(d => d.nonLus).sort((a, b) => favoris.has(b.nom) - favoris.has(a.nom));
     const preferes = ok.filter(d => !d.nonLus && favoris.has(d.nom)), lus = ok.filter(d => !d.nonLus && !favoris.has(d.nom));
@@ -474,9 +548,11 @@ function dessinerDossiers(colonnes) {
   recherche.oninput = dessiner;
   recherche.onkeydown = e => { if (e.key === 'Enter') chercher(); };
   dessiner();
-  cote.replaceChildren(el('div', { className: 'tete' }, el('div', { className: 'champ loupe' }, recherche),
+  const tete = !dansAnciens ? '' : el('div', { className: 'barre' }, el('button', { className: 'sortir contour', textContent: 'Mails', 'aria-label': 'Mails : quitter les anciens', onclick: () => quitterAnciens(colonnes) }),
+    el('h1', {}, pastille({}), el('span', { className: 'nom', textContent: 'Anciens' })), el('span', { className: 'petit', textContent: nb(anciens.length, 'expéditeur') }));
+  cote.replaceChildren(tete, el('div', { className: 'tete' }, el('div', { className: 'champ loupe' }, recherche),
     el('button', { className: 'fort ecrire-bouton crayon', title: 'Nouveau mail', onclick: () => nouveauMail(colonnes) }, el('span', { textContent: 'Nouveau mail' }))), partout,
-    ...domaines.fixes.map(bouton), liste);
+    ...domaines.fixes.filter(d => !dansAnciens || estAnciens(d)).map(bouton), liste);
   cote.scrollTop = haut;
   if (curseur !== null) { recherche.focus({ preventScroll: true }); recherche.setSelectionRange(curseur, curseur); } // on tapait
 }
@@ -507,10 +583,10 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
     lecture.replaceChildren(el('div', { className: 'barre' },
-      el('button', { className: 'retour contour', textContent: 'Mails', 'aria-label': 'Mails : retour à la liste', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
+      el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
-      d.domaine ? boutonFavori(d) : '',
+      d.domaine && !d.ancien ? boutonFavori(d) : '',
       d.id ? boutonFichiers(d) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
@@ -531,7 +607,7 @@ const supprimes = new Set(); // Gmail les renvoie parfois encore quelques second
 
 function ajusterCompteurs(m, sens) {
   if (!domaines) return;
-  [...domaines.fixes, ...domaines.liste].filter(d => (m.labelIds || []).includes(d.id)).forEach(d => {
+  tousDossiers().filter(d => (m.labelIds || []).includes(d.id)).forEach(d => {
     d.total = Math.max(0, d.total + sens);
     if (d.id !== 'SENT' && m.labelIds.includes('UNREAD')) d.nonLus = Math.max(0, d.nonLus + sens);
   });
@@ -675,13 +751,16 @@ async function supprimerDomaine(d) {
   majBulle();
   const reste = (await gmail('messages?' + param({ labelIds: d.id, maxResults: 1 }))).messages;
   if (!reste) await gmail('labels/' + d.id, null, 'DELETE');
-  if (domaines && !reste) domaines.liste = domaines.liste.filter(x => x.id !== d.id);
+  if (domaines && !reste) {
+    domaines.liste = domaines.liste.filter(x => x.id !== d.id);
+    if (anciens) anciens = anciens.filter(x => x.id !== d.id);
+  }
   if (dossier === d.id) listeOuverte = dossier = null;
   montrerDomaines(d.id);
   verifier();
   dire(nb(ids.length, 'mail') + ' à la corbeille.' + (reste ? ' Ceux avec une étoile sont restés.' : ''), ids.length ? { nom: 'Annuler', faire: essayer(async () => {
     dire('Remise en place…');
-    const id = reste ? d.id : (await gmail('labels', { name: 'Domaines/' + d.nom })).id; // le libellé vide a été retiré
+    const id = reste ? d.id : (await gmail('labels', { name: (d.ancien ? 'Anciens/' : 'Domaines/') + d.nom })).id; // le libellé vide a été retiré
     await modifier(ids, [id], ['TRASH']);
     if (recus.length) await modifier(recus, ['INBOX'], []);
     if (comptes[d.id] !== undefined) comptes[id] = comptes[d.id];
@@ -784,7 +863,7 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   // Garde les compteurs de la liste à jour sans tout relire.
   const compter = n => {
     if (!domaines) return;
-    [...domaines.fixes, ...domaines.liste].filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
+    tousDossiers().filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
     dessinerDossiers(colonnes);
   };
   const fichiers = tout.filter(jointe), zoneReponse = el('div');
@@ -858,7 +937,7 @@ function nouveauMail(colonnes) {
   colonnes.classList.add('ouvert');
   if (domaines) dessinerDossiers(colonnes);
   lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { className: 'retour contour', textContent: 'Mails', 'aria-label': 'Mails : retour à la liste', onclick: () => colonnes.classList.remove('ouvert') }),
+    el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => colonnes.classList.remove('ouvert') }),
     el('h1', { textContent: 'Nouveau mail' })), place);
   lecture.scrollTop = 0;
   // Mail envoyé ou abandonné : retour là où l'on était, sauf si l'on est déjà parti ailleurs.
@@ -869,7 +948,7 @@ function nouveauMail(colonnes) {
     lecture.replaceChildren(el('p', { className: 'petit', textContent: 'Choisissez un expéditeur à gauche.' }));
     if (domaines) dessinerDossiers(colonnes);
     scrollTo(0, hauteur);
-    const d = avant && (avant.d.q ? avant.d : domaines && [...domaines.fixes, ...domaines.liste].find(x => x.id === avant.d.id));
+    const d = avant && (avant.d.q ? avant.d : tousDossiers().find(x => x.id === avant.d.id));
     if (d) ouvrirListe(colonnes, d, avant.jetons);
   };
   formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '', fini });
@@ -1129,8 +1208,8 @@ async function vueFichiers(haut) {
   const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
   const liste = el('div', { className: 'liste' }), pied = el('p');
   // Les noms suffisent : inutile de relire les compteurs de chaque domaine.
-  const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id])
-    .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', ''), fixe: !l.name.startsWith('Domaines/') }))
+  const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || FIXES[l.id] || l.id === filtre.dossier)
+    .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', '').replace(/^Anciens\/(.*)/, '$1 (anciens)'), fixe: !l.name.includes('/') }))
     .sort((a, b) => b.fixe - a.fixe || a.titre.localeCompare(b.titre));
   if (!tous.some(d => d.id === filtre.dossier)) filtre.dossier = ''; // domaine retiré entre-temps
   const option = d => {
@@ -1235,7 +1314,7 @@ async function vueMenage(haut) {
   const r = (await lireReglages()).reglages.rapport;
   const li = texte => el('li', { textContent: texte });
   haut.replaceChildren(blocNotifications(), el('h2', { textContent: 'Chaque matin, automatiquement' }), el('ol', {},
-    li('Newsletters refusées : désabonnement, mails à la corbeille.'), li('Expéditeurs silencieux depuis un an : vers Anciens.'),
+    li('Newsletters refusées : désabonnement, mails à la corbeille.'), li('Expéditeurs silencieux depuis un an : vers Anciens, où ils sont rangés par expéditeur.'),
     li('Nouveaux mails : classés par expéditeur.'), li('Expéditeurs sans aucun mail : retirés.')),
     el('p', {}, el('a', { className: 'bouton', href: LIEN_MENAGE, target: '_blank', rel: 'noreferrer', textContent: 'Lancer maintenant sur GitHub' })),
     el('p', { className: 'petit', textContent: 'Sur GitHub, cliquez sur « Run workflow ».' }),
@@ -1243,7 +1322,7 @@ async function vueMenage(haut) {
     r ? el('ul', {}, li(nb(r.newsletters, 'mail') + ' de newsletters à la corbeille'),
       li(nb(r.archives, 'mail') + ' vers Anciens' + (r.expediteurs.length ? ' : ' + r.expediteurs.slice(0, 15).join(', ') +
         (r.expediteurs.length > 15 ? ' et ' + (r.expediteurs.length - 15) + ' autres' : '') : '')),
-      li(nb(r.classes, 'mail') + ' classés'), li(r.vides.length ? 'Expéditeurs vides retirés : ' + r.vides.join(', ') : 'Aucun expéditeur vide')) : '');
+      li(nb(r.classes, 'mail') + ' classés'), r.anciens ? li(nb(r.anciens, 'ancien') + ' rangés par expéditeur') : '', li(r.vides.length ? 'Expéditeurs vides retirés : ' + r.vides.join(', ') : 'Aucun expéditeur vide')) : '');
 }
 
 // ---------- Départ ----------
