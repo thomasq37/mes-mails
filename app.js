@@ -74,21 +74,31 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
     placer(SEUIL, true);
     rond.classList.add('tourne-rond');
     rond.lastChild.textContent = 'Actualisation…';
-    const pause = new Promise(r => setTimeout(r, 600)); // le temps de voir que c'est fait
+    const attendreUnPeu = ms => new Promise(r => setTimeout(r, ms)), pause = attendreUnPeu(500);
+    let reussi = false;
     try {
       if (vue === 'mails' && domaines && histoire) {
         echecVerification = null;
         await verifier();
-        if (echecVerification) erreur(echecVerification);
+        if (echecVerification) erreur(echecVerification); else reussi = !!jeton();
       } else {
         domaines = null;
-        await onglet(vue);
+        reussi = await onglet(vue) === true;
       }
     } catch (e) { erreur(e); }
     await pause;
     rond.classList.remove('tourne-rond');
     rond.lastChild.textContent = '';
+    if (reussi) { // une coche, puis le rond remonte
+      rond.firstChild.style.rotate = '';
+      rond.classList.add('fait');
+      rond.lastChild.textContent = 'À jour';
+      await attendreUnPeu(750);
+    }
     placer(0, true);
+    await attendreUnPeu(220);
+    rond.classList.remove('fait');
+    rond.lastChild.textContent = '';
     occupe = false;
   };
   zone.addEventListener('touchstart', e => {
@@ -149,7 +159,10 @@ async function onglet(v) {
   });
   const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
   zone.replaceChildren(haut);
-  try { await VUES[moi](haut); } catch (e) {
+  try {
+    await VUES[moi](haut);
+    return true;
+  } catch (e) {
     erreur(e);
     if (haut.isConnected) haut.replaceChildren(el('div', { className: 'etroit' }, el('p', { textContent: e.message }),
       el('button', { textContent: 'Réessayer', onclick: () => onglet(moi) })));

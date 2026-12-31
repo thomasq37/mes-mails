@@ -242,3 +242,7 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
   #rangements button::before { background:var(--doux) !important; }
   #rangements .nom { flex:1; } #rangements .petit { font-weight:400; }
 }
+#tirer.fait { background:var(--vert-f); color:var(--vert); }
+.fait .fleche { --dessin:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E"); animation:coche .25s ease-out; }
+@keyframes coche { from { transform:scale(.4); opacity:0; } 60% { transform:scale(1.15); } }
+@media (prefers-reduced-motion:reduce) { .fait .fleche { animation:none; } }
