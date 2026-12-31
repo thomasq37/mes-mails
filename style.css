@@ -186,8 +186,8 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 .ecrire-bouton::before { content:""; background:currentColor; -webkit-mask:var(--dessin) center/contain no-repeat; mask:var(--dessin) center/contain no-repeat; }
 .ecrire-bouton span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 @media (max-width:760px) {
-  button.ecrire-bouton { position:fixed; right:18px; bottom:max(22px, env(safe-area-inset-bottom)); z-index:4; display:flex; gap:9px; width:auto; min-height:52px; padding:0 21px 0 18px; border-radius:99px; box-shadow:0 4px 14px #0004; }
-  .ecrire-bouton span { position:static; width:auto; height:auto; clip-path:none; }
-  .dossiers { padding-bottom:92px; }
-  body:has(.colonnes:not(.ouvert) .ecrire-bouton) #message { bottom:88px; }
+  button.ecrire-bouton { position:fixed; right:18px; bottom:max(22px, env(safe-area-inset-bottom)); z-index:4; width:58px; min-height:58px; box-shadow:0 4px 14px #0004; }
+  .ecrire-bouton::before { width:24px; height:24px; }
+  .dossiers { padding-bottom:98px; }
+  body:has(.colonnes:not(.ouvert) .ecrire-bouton) #message { bottom:94px; }
 }
