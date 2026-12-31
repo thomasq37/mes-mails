@@ -29,12 +29,15 @@ async function mettreAJour(e) {
   b.disabled = true;
   b.textContent = 'Mise à jour…';
   try {
-    if (Object.keys(enAttente).length) enregistrer();
-    await envoi; // choix de newsletters et favoris en cours d'enregistrement
-    await tourReglages;
+    try {
+      if (Object.keys(enAttente).length) enregistrer();
+      await envoi; // choix de newsletters et favoris en cours d'enregistrement
+      await tourReglages;
+    } catch (x) { /* même raison */ }
     await lireCode('reload'); // remplace les fichiers gardés par l'iPhone
     if (document.querySelector('.ecrire')) throw new Error('Envoyez ou abandonnez d’abord votre mail en cours.');
-    garderPlace();
+    // L'iPhone peut avoir gardé un app.js plus ancien que ce fichier : rien ici ne doit bloquer la mise à jour.
+    try { garderPlace(); } catch (x) { /* on reviendra à la liste */ }
     location.reload();
   } catch (err) {
     b.disabled = false;
