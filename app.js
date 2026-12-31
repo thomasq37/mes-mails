@@ -727,19 +727,28 @@ function ligneFichier(f, detail) {
     el('a', { href: url, download: nom }).click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
-  const bouton = (texte, action) => {
-    const b = el('button', { textContent: texte, 'aria-label': texte + ' ' + nom, onclick: async () => {
-      b.disabled = true;
-      await essayer(action)();
-      b.disabled = false;
-    } });
-    return b;
+  const genre = genreFichier(nom), court = { pdf: 'PDF', image: 'IMG' }[genre] || extension(nom).slice(0, 4).toUpperCase() || '?';
+  const etiquette = el('span', { className: 'type ' + genre, 'aria-hidden': 'true', textContent: court });
+  const lancer = action => async e => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    etiquette.replaceChildren(el('span', { className: 'tourne' }));
+    await essayer(action)();
+    etiquette.textContent = court;
+    b.disabled = false;
   };
-  return el('div', { className: 'ligne' }, el('div', {}, el('strong', { textContent: nom }),
-    el('div', { className: 'petit', textContent: [detail, poids(f.p.body?.size || 0)].filter(Boolean).join(' · ') })),
-    el('div', { className: 'actions' }, apercu ? bouton('Voir', voir) : '', bouton('Télécharger', telecharger),
-      detail ? el('button', { className: 'discret', textContent: 'Ouvrir le mail', onclick: () => { aOuvrir = f.id; onglet('mails'); } }) : ''));
+  const icone = (dessin, texte, onclick) => el('button', { className: 'icone ' + dessin, title: texte, 'aria-label': texte + ' ' + nom, onclick });
+  // Toucher le fichier l'ouvre ; ce qui ne s'affiche pas dans un navigateur est téléchargé.
+  return el('div', { className: 'ligne fichier' },
+    el('button', { className: 'ouvrir', 'aria-label': (apercu ? 'Voir ' : 'Enregistrer ') + nom, onclick: lancer(apercu ? voir : telecharger) }, etiquette,
+      el('span', { className: 'textes' }, el('strong', { textContent: nom }),
+        detail ? el('span', { className: 'petit coupe', textContent: detail.quoi }) : '',
+        el('span', { className: 'petit', textContent: [detail?.quand, poids(f.p.body?.size || 0)].filter(Boolean).join(' · ') }))),
+    icone('bas', 'Télécharger', lancer(telecharger)),
+    detail ? icone('enveloppe', 'Ouvrir le mail de', () => { aOuvrir = f.id; onglet('mails'); }) : '');
 }
+
+const genreFichier = nom => Object.keys(EXT).find(g => EXT[g].split(' ').includes(extension(nom))) || 'autre';
 
 /** Une année seule cherche aussi les mails reçus cette année-là. */
 function requeteFichiers() {
@@ -839,7 +848,7 @@ async function totalFichiers(id) {
 
 async function vueFichiers(haut) {
   const recherche = el('input', { type: 'search', value: filtre.recherche, placeholder: 'Nom, expéditeur, année, mot dans le document…', 'aria-label': 'Chercher une pièce jointe' });
-  const types = el('div', { className: 'actions', role: 'group', 'aria-label': 'Type de fichier' });
+  const types = el('div', { className: 'actions puces', role: 'group', 'aria-label': 'Type de fichier' });
   const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
   const liste = el('div', { className: 'liste' }), pied = el('p');
   // Les noms suffisent : inutile de relire les compteurs de chaque domaine.
@@ -855,7 +864,7 @@ async function vueFichiers(haut) {
   let tour = 0;
   const chercher = async (pageToken = '') => {
     const n = pageToken ? tour : ++tour;
-    types.replaceChildren(...NOMS.map(([cle, nom]) => el('button', { textContent: nom, 'aria-pressed': String(filtre.type === cle),
+    types.replaceChildren(...NOMS.map(([cle, nom]) => el('button', { className: 'puce ' + (cle || 'tout'), textContent: nom, 'aria-pressed': String(filtre.type === cle),
       onclick: () => { filtre.type = cle; chercher(); } })));
     if (!pageToken) liste.replaceChildren();
     liste.hidden = !liste.children.length;
@@ -869,7 +878,7 @@ async function vueFichiers(haut) {
         if (filtre.type && !EXT[filtre.type].split(' ').includes(ext)) continue;
         if (!filtre.logos && estLogo(p)) continue;
         const envoye = (m.labelIds || []).includes('SENT'), qui = personne(entete(m, envoye ? 'to' : 'from'));
-        liste.append(ligneFichier({ id: m.id, p }, [(envoye ? 'à ' : '') + (qui.nom || qui.adresse), entete(m, 'subject'), date(m.internalDate)].filter(Boolean).join(' · ')));
+        liste.append(ligneFichier({ id: m.id, p }, { quoi: [(envoye ? 'à ' : '') + (qui.nom || qui.adresse), entete(m, 'subject')].filter(Boolean).join(' · '), quand: date(m.internalDate) }));
       }
       liste.hidden = !liste.children.length;
       pied.replaceChildren(r.nextPageToken ? el('button', { textContent: 'Voir plus', onclick: () => chercher(r.nextPageToken) })
