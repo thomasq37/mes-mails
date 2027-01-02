@@ -222,7 +222,7 @@ button.ecrire-bouton { flex:none; display:grid; place-items:center; width:42px; 
 @keyframes ouvrir { from { opacity:0; transform:translateY(-6px) scale(.98); } }
 @media (prefers-reduced-motion:reduce) { #tiroir { animation:none !important; } }
 /* Rond qui descend quand on tire la page vers le bas */
-#tirer { position:fixed; left:50%; top:-10px; z-index:3; display:grid; place-items:center; width:44px; height:44px; border-radius:50%; background:var(--carte); color:var(--doux); box-shadow:0 3px 12px #0003; opacity:0; transform:translate(-50%, 0); pointer-events:none; }
+#tirer { position:fixed; left:50%; top:-10px; z-index:3; display:grid; place-items:center; box-sizing:border-box; width:44px; height:44px; border-radius:99px; background:var(--carte); color:var(--doux); box-shadow:0 3px 12px #0003; opacity:0; transform:translate(-50%, 0); pointer-events:none; }
 #tirer.anime { transition:transform .2s, opacity .2s; }
 #tirer.pret { color:var(--accent); }
 .tourne-rond .fleche { animation:tour .8s linear infinite; }
@@ -274,3 +274,9 @@ dialog input, .ecrire input, textarea { border-radius:12px; }
 .h-deja { color:var(--rouge); }
 .deja { flex:none; padding:1px 8px; border:1px solid var(--rouge-t); border-radius:99px; background:var(--rouge-f); color:var(--rouge); font-size:12px; font-weight:600; }
 .ligne.serree { flex-wrap:nowrap; } .ligne.serree > div:first-child { flex-basis:0; }
+/* Actualisation réussie : la bulle recouvre la barre de recherche */
+#tirer.etale { display:flex; justify-content:center; gap:8px; overflow:hidden; border:1px solid var(--vert-t); box-shadow:none;
+  transition:left .38s cubic-bezier(.2,.9,.25,1), width .38s cubic-bezier(.2,.9,.25,1), height .38s cubic-bezier(.2,.9,.25,1), transform .38s cubic-bezier(.2,.9,.25,1), box-shadow .38s, opacity .25s; }
+#tirer.etale .fleche { flex:none; animation:none; }
+#tirer.etale .dit { position:static; width:auto; height:auto; overflow:visible; clip-path:none; white-space:nowrap; font-weight:600; animation:mot .3s .12s both; }
+@keyframes mot { from { opacity:0; transform:translateX(-8px); } }

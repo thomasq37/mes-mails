@@ -77,6 +77,27 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
     rond.style.opacity = Math.min(1, n / 40);
     rond.firstChild.style.rotate = n * 4 + 'deg';
   };
+  /** La coche s'étire jusqu'à recouvrir la barre de recherche, puis s'efface. Faux si la barre n'est pas à l'écran. */
+  const recouvrir = async attendreUnPeu => {
+    const barre = [...zone.querySelectorAll('.dossiers .champ, .filtres input[type=search]')].map(x => x.getBoundingClientRect())
+      .find(r => r.width && r.top >= 0 && r.bottom <= innerHeight);
+    if (!barre || matchMedia('(prefers-reduced-motion:reduce)').matches) return false;
+    await attendreUnPeu(220); // le temps de voir la coche dans le rond
+    rond.classList.add('etale');
+    Object.assign(rond.style, { left: barre.left + barre.width / 2 + 'px', width: barre.width + 'px', height: barre.height + 'px',
+      transform: 'translate(-50%, ' + (barre.top - rond.offsetTop) + 'px)' });
+    const partir = () => { rond.style.opacity = 0; }; // la barre ne doit pas rester en l'air si la page défile
+    addEventListener('scroll', partir, { passive: true });
+    await attendreUnPeu(1000);
+    removeEventListener('scroll', partir);
+    partir();
+    await attendreUnPeu(280);
+    rond.classList.remove('etale', 'fait');
+    Object.assign(rond.style, { left: '', width: '', height: '' });
+    rond.lastChild.textContent = '';
+    placer(0);
+    return true;
+  };
   const actualiser = async () => {
     occupe = true;
     placer(SEUIL, true);
@@ -101,6 +122,7 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
       rond.firstChild.style.rotate = '';
       rond.classList.add('fait');
       rond.lastChild.textContent = 'À jour';
+      if (await recouvrir(attendreUnPeu)) { occupe = false; return; }
       await attendreUnPeu(750);
     }
     placer(0, true);
