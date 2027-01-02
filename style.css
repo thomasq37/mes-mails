@@ -278,5 +278,3 @@ dialog input, .ecrire input, textarea { border-radius:12px; }
 #tirer.etale { display:flex; justify-content:center; gap:8px; overflow:hidden; border:1px solid var(--vert-t); box-shadow:none;
   transition:left .38s cubic-bezier(.2,.9,.25,1), width .38s cubic-bezier(.2,.9,.25,1), height .38s cubic-bezier(.2,.9,.25,1), transform .38s cubic-bezier(.2,.9,.25,1), box-shadow .38s, opacity .25s; }
 #tirer.etale .fleche { flex:none; animation:none; }
-#tirer.etale .dit { position:static; width:auto; height:auto; overflow:visible; clip-path:none; white-space:nowrap; font-weight:600; animation:mot .3s .12s both; }
-@keyframes mot { from { opacity:0; transform:translateX(-8px); } }
