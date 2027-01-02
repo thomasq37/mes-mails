@@ -645,35 +645,17 @@ function dessinerDossiers(colonnes) {
 let passage = null, hauteurListe = 0;
 /**
  * Téléphone : passe de la liste à un expéditeur (« avant ») ou l'inverse (« arriere »).
- * Son rond et son nom voyagent d'un écran à l'autre. Sans animation ailleurs, ou si l'appareil n'en veut pas.
+ * La page glisse depuis la droite, ou y repart. Sans animation ailleurs, ou si l'appareil n'en veut pas.
  */
-function passer(sens, d, changer) {
+function passer(sens, changer) {
   if (!document.startViewTransition || innerWidth > 760 || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
     changer();
     return Promise.resolve();
   }
-  const noms = ['rond', 'nom'], marques = [];
-  const marquer = boite => noms.forEach(n => {
-    const x = boite?.querySelector(n === 'rond' ? '.pastille' : '.nom');
-    if (x) { x.style.viewTransitionName = 'voyage-' + n; marques.push(x); }
-  });
-  const effacer = () => marques.splice(0).forEach(x => x.style.viewTransitionName = '');
-  const ligne = () => [...zone.querySelectorAll('.dossiers .dossier')].find(x => {
-    if (x.title !== d.titre) return false;
-    const b = x.getBoundingClientRect();
-    return b.height && b.bottom > 50 && b.top < innerHeight; // hors de l'écran, rien ne voyage
-  });
-  const titre = () => zone.querySelector('.lecture .nom-en-haut h1');
   document.documentElement.dataset.sens = sens;
-  marquer(sens === 'avant' ? ligne() : titre());
-  const t = passage = document.startViewTransition(() => {
-    effacer();
-    changer();
-    marquer(sens === 'avant' ? titre() : ligne());
-  });
+  const t = passage = document.startViewTransition(changer);
   t.ready.catch(() => {}); // passée : l'écran a quand même changé
   t.finished.catch(() => {}).then(() => {
-    effacer();
     if (passage !== t) return;
     passage = null;
     delete document.documentElement.dataset.sens;
@@ -682,9 +664,9 @@ function passer(sens, d, changer) {
 }
 
 /** Retour à la liste, là où on l'avait laissée. */
-function revenirListe(colonnes, d) {
+function revenirListe(colonnes) {
   listeOuverte = null;
-  passer('arriere', d, () => {
+  passer('arriere', () => {
     colonnes.classList.remove('ouvert');
     if (innerWidth <= 760) scrollTo(0, hauteurListe);
   });
@@ -697,7 +679,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   listeOuverte = { d, jetons };
   const revenir = () => ouvrirListe(colonnes, d, jetons);
   const barre = () => el('div', { className: 'barre nom-en-haut' },
-    el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => revenirListe(colonnes, d) }),
+    el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => revenirListe(colonnes) }),
     el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
     d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
     d.domaine && !d.ancien ? boutonFavori(d) : '',
@@ -722,7 +704,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     };
     const premier = !colonnes.classList.contains('ouvert');
     if (premier) hauteurListe = scrollY;
-    if (premier) arrivee = passer('avant', d, montrer); else montrer();
+    if (premier) arrivee = passer('avant', montrer); else montrer();
     if (Date.now() - derniereVerification > 60000) verifier(); // lus ou supprimés ailleurs entre-temps
   }
   try {
@@ -911,7 +893,7 @@ function supprimerDomaine(d) {
   if (dossier === d.id) {
     listeOuverte = dossier = null;
     const colonnes = zone.querySelector('.colonnes');
-    if (colonnes?.classList.contains('ouvert')) passer('arriere', { titre: '' }, () => { montrerDomaines(d.id); if (innerWidth <= 760) scrollTo(0, hauteurListe); });
+    if (colonnes?.classList.contains('ouvert')) passer('arriere', () => { montrerDomaines(d.id); if (innerWidth <= 760) scrollTo(0, hauteurListe); });
     else montrerDomaines(d.id);
   }
   enFile(async () => {

@@ -293,7 +293,6 @@ html[data-sens=avant]::view-transition-old(root) { animation-name:reculer; }
 html[data-sens=avant]::view-transition-new(root) { animation-name:entrer; }
 html[data-sens=arriere]::view-transition-old(root) { z-index:1; animation-name:sortir; }
 html[data-sens=arriere]::view-transition-new(root) { animation-name:avancer; }
-html[data-sens]::view-transition-old(voyage-nom), html[data-sens]::view-transition-new(voyage-nom) { height:100%; width:auto; object-fit:none; object-position:left center; overflow:clip; }
 @keyframes entrer { from { transform:translateX(100%); } }
 @keyframes sortir { to { transform:translateX(100%); } }
 @keyframes reculer { to { transform:translateX(-25%); opacity:.5; } }
