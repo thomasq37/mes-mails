@@ -302,3 +302,4 @@ html[data-sens=arriere]::view-transition-new(root) { animation-name:avancer; }
 .etroit > .barre .revenir { display:inline-flex; align-items:center; max-width:100%; }
 .revenir span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (min-width:761px) { .revenir::before { content:"‹"; margin-right:7px; } }
+.relais { position:fixed; top:0; left:0; width:1px; height:1px; padding:0; border:0; opacity:0; font-size:16px; pointer-events:none; }

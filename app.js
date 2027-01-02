@@ -433,7 +433,7 @@ async function vueMails(colonnes) {
   const notifie = sessionStorage.getItem('mail');
   let reprendre = false;
   sessionStorage.removeItem('mail');
-  if (notifie === 'nouveau') nouveauMail(colonnes);
+  if (notifie === 'nouveau') nouveauMail(colonnes, false);
   else if (notifie) {
     colonnes.classList.add('ouvert');
     ouvrirMail(colonnes, notifie, () => { colonnes.classList.remove('ouvert'); onglet('mails'); }, 'Retour aux mails').catch(e => {
@@ -1249,20 +1249,14 @@ function citationHtml(lignes, niveau = 1) {
     morceaux.map(x => x.cite ? citationHtml(x.lignes, niveau + 1) : '<div>' + enHtml(x.lignes) + '</div>').join('\n') + '</blockquote>';
 }
 
-function nouveauMail(colonnes) {
+function nouveauMail(colonnes, glisser = true) {
   const lecture = colonnes.lastChild, place = el('div'), hauteur = scrollY;
   const avant = colonnes.classList.contains('ouvert') ? listeOuverte : null; // liste affichée à côté, sur ordinateur
   lecture.dataset.mode = 'ecrire';
   lecture.tour = (lecture.tour || 0) + 1;
   listeOuverte = dossier = null;
-  colonnes.classList.add('ouvert');
-  if (domaines) dessinerDossiers(colonnes);
-  lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => colonnes.classList.remove('ouvert') }),
-    el('h1', { textContent: 'Nouveau mail' })), place);
-  lecture.scrollTop = 0;
-  // Mail envoyé ou abandonné : retour là où l'on était, sauf si l'on est déjà parti ailleurs.
-  const fini = () => {
+  // Mail envoyé, abandonné ou laissé : retour là où l'on était, sauf si l'on est déjà parti ailleurs.
+  const fini = () => passer('arriere', () => {
     if (!place.isConnected) return;
     delete lecture.dataset.mode;
     colonnes.classList.remove('ouvert');
@@ -1271,8 +1265,25 @@ function nouveauMail(colonnes) {
     scrollTo(0, hauteur);
     const d = avant && (avant.d.q ? avant.d : tousDossiers().find(x => x.id === avant.d.id));
     if (d) ouvrirListe(colonnes, d, avant.jetons);
+  });
+  const montrer = () => {
+    colonnes.classList.add('ouvert');
+    if (domaines) dessinerDossiers(colonnes);
+    lecture.replaceChildren(el('div', { className: 'barre' },
+      el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: fini }), // le texte commencé est gardé
+      el('h1', { textContent: 'Nouveau mail' })), place);
+    lecture.scrollTop = 0;
+    formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '', fini });
+    if (innerWidth <= 760) scrollTo(0, 0);
   };
-  formulaire(place, { cle: 'nouveau', a: [], cc: [], objet: '', fini });
+  if (!glisser) return montrer();
+  // L'iPhone ne sort le clavier que pendant l'appui : un champ invisible le retient jusqu'au formulaire.
+  const relais = el('input', { className: 'relais', tabIndex: -1, 'aria-hidden': 'true' });
+  if (innerWidth <= 760) {
+    document.body.append(relais);
+    relais.focus({ preventScroll: true });
+  }
+  passer('avant', montrer).catch(erreur).then(() => relais.remove());
 }
 
 /** Écriture d'un mail. Le texte survit à une reconnexion, pas les fichiers. */
