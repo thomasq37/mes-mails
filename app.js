@@ -672,6 +672,10 @@ function revenirListe(colonnes) {
   });
 }
 
+/** Lignes grises, en attendant Gmail. */
+const fantomes = n => el('div', { className: 'liste fantomes', role: 'status', 'aria-label': 'Chargement…' },
+  ...Array.from({ length: n }, () => el('div', { className: 'fantome' }, el('span'), el('span'))));
+
 async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   dossier = d.id || null;
@@ -698,8 +702,7 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       colonnes.classList.add('ouvert');
       if (domaines) dessinerDossiers(colonnes);
       tete = barre();
-      lecture.replaceChildren(tete, el('div', { className: 'liste fantomes', role: 'status', 'aria-label': 'Chargement…' },
-        ...Array.from({ length: Math.min(d.total || 4, 8) }, () => el('div', { className: 'fantome' }, el('span'), el('span')))));
+      lecture.replaceChildren(tete, fantomes(Math.min(d.total || 4, 8)));
       if (premier && innerWidth <= 760) scrollTo(0, 0);
     };
     const premier = !colonnes.classList.contains('ouvert');
@@ -711,10 +714,30 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
     const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
     await arrivee;
+    // La liste reste prête derrière le mail : au retour, elle réapparaît telle quelle puis se met à jour.
+    const ouvrirDepuisListe = (m, ligne) => {
+      const garde = [...lecture.childNodes], haut = lecture.scrollTop, page = scrollY;
+      const rentrer = () => passer('arriere', () => {
+        if (!colonnes.isConnected) return;
+        lecture.tour++;
+        lecture.dataset.mode = 'liste';
+        lecture.querySelectorAll('.arrive').forEach(x => x.classList.remove('arrive'));
+        garde.forEach(x => x.classList?.remove('arrive'));
+        lecture.replaceChildren(...garde);
+        if (supprimes.has(m.id)) ligne.closest('.glisse')?.remove();
+        else ligne.classList.toggle('nonlu', !!(entetesLus.get(m.id)?.m.labelIds || []).includes('UNREAD'));
+        lecture.scrollTop = haut;
+        if (innerWidth <= 760) scrollTo(0, page);
+      }).then(redessiner);
+      ouvrirMail(colonnes, m.id, rentrer, 'Retour à la liste', m).catch(e => {
+        erreur(e);
+        lecture.querySelector('.fantomes')?.replaceWith(el('p', { textContent: e.message }));
+      });
+    };
     if (tour !== lecture.tour || (discret && lecture.querySelector('.glisse.ouverte, .glisse.bouge'))) return; // un autre dossier a été ouvert entre-temps
     const lignes = mails.filter(m => !supprimes.has(m.id)).map(m => {
       const aFinir = (m.labelIds || []).includes('DRAFT'), envoye = aFinir || (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
-      const ligne = el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
+      const ligne = el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirDepuisListe(m, ligne) },
         el('span', { textContent: ((m.labelIds || []).includes('STARRED') ? '★ ' : '') + (aFinir && d.id !== 'DRAFT' ? 'Brouillon ' : '') + (aFinir && !de.adresse ? 'sans destinataire' : (envoye ? 'à ' : '') + (de.nom || de.adresse || 'destinataire masqué')) }),
         el('span', { className: 'objet', textContent: entete(m, 'subject') || '(aucun objet)' }),
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
@@ -1014,12 +1037,44 @@ function boutonSupprimer(d) {
 
 const echapper = t => t.replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 
-async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') {
+/** « apercu » : en-têtes déjà connus, affichés tout de suite pendant que la page glisse. */
+async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste', apercu = null) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   lecture.dataset.mode = 'mail';
   lecture.dataset.mail = id;
-  lecture.replaceChildren(attendre());
+  // Garde les compteurs de la liste à jour sans tout relire.
+  const compter = (m, n) => {
+    if (!domaines) return;
+    tousDossiers().filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
+    dessinerDossiers(colonnes);
+  };
+  const entetes = (m, lien) => {
+    const de = personne(entete(m, 'from'));
+    return [el('div', { className: 'barre' },
+      el('button', { className: 'contour', textContent: retour, onclick: revenir }),
+      el('button', { className: 'danger', textContent: 'Supprimer', onclick: e => {
+        e.target.disabled = true;
+        supprimerMail(m).then(ok => { if (ok) revenir(); else e.target.disabled = false; });
+      } }),
+      el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
+        await modifier([id], ['UNREAD'], []);
+        majBulle();
+        compter(m, 1);
+        revenir();
+      }) }), lien || ''),
+    el('h1', { textContent: entete(m, 'subject') || '(aucun objet)' }),
+    el('p', { className: 'petit', textContent: 'De ' + (de.nom ? de.nom + ' <' + de.adresse + '>' : de.adresse) + ' · ' + date(m.internalDate, true) + ' · à ' + entete(m, 'to') })];
+  };
+  let arrivee;
+  if (!apercu) lecture.replaceChildren(attendre());
+  else arrivee = passer('avant', () => {
+    if (tour !== lecture.tour) return;
+    lecture.replaceChildren(...((apercu.labelIds || []).includes('DRAFT') ? [el('div', { className: 'barre' }, el('button', { className: 'contour', textContent: retour, onclick: revenir })), el('h1', { textContent: 'Brouillon' })] : entetes(apercu)), fantomes(4));
+    lecture.scrollTop = 0;
+    if (innerWidth <= 760) scrollTo(0, 0);
+  });
   const m = await gmail('messages/' + id + '?format=full');
+  await arrivee;
   if ((m.labelIds || []).includes('DRAFT')) return tour === lecture.tour ? ouvrirBrouillon(colonnes, m, revenir, retour) : undefined;
   const tout = parties(m.payload), corps = tout.filter(p => !jointe(p));
   const p = corps.find(x => x.mimeType === 'text/html') || corps.find(x => x.mimeType === 'text/plain');
@@ -1038,33 +1093,13 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   const cadre = el('iframe', { title: 'Contenu du mail', sandbox: 'allow-popups allow-popups-to-escape-sandbox' });
   cadre.srcdoc = '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><base target="_blank">' +
     '<style>body{font:15px/1.5 system-ui,sans-serif;margin:16px;color:#1c2330;background:#fff;overflow-wrap:anywhere}img{max-width:100%}</style>' + page;
-  const de = personne(entete(m, 'from')), ref = entete(m, 'message-id').replace(/[<>\s]/g, '');
+  const ref = entete(m, 'message-id').replace(/[<>\s]/g, '');
   const lien = 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(localStorage.getItem('adresse')) +
     '#search/' + encodeURIComponent('rfc822msgid:' + ref);
-  // Garde les compteurs de la liste à jour sans tout relire.
-  const compter = n => {
-    if (!domaines) return;
-    tousDossiers().filter(d => (m.labelIds || []).includes(d.id)).forEach(d => d.nonLus = Math.max(0, d.nonLus + n));
-    dessinerDossiers(colonnes);
-  };
   const fichiers = tout.filter(jointe), zoneReponse = el('div');
   const original = p?.mimeType === 'text/plain' ? brut : texteHtml(brut);
   const repondre = tous => { ouvrirReponse(zoneReponse, m, tous, original); };
-  lecture.replaceChildren(el('div', { className: 'barre' },
-    el('button', { className: 'contour', textContent: retour, onclick: revenir }),
-    el('button', { className: 'danger', textContent: 'Supprimer', onclick: e => {
-      e.target.disabled = true;
-      supprimerMail(m).then(ok => { if (ok) revenir(); else e.target.disabled = false; });
-    } }),
-    el('button', { textContent: 'Marquer comme non lu', onclick: essayer(async () => {
-      await modifier([id], ['UNREAD'], []);
-      majBulle();
-      compter(1);
-      revenir();
-    }) }),
-    ref ? el('a', { href: lien, target: '_blank', rel: 'noreferrer', textContent: 'Ouvrir dans Gmail' }) : ''),
-    el('h1', { textContent: entete(m, 'subject') || '(aucun objet)' }),
-    el('p', { className: 'petit', textContent: 'De ' + (de.nom ? de.nom + ' <' + de.adresse + '>' : de.adresse) + ' · ' + date(m.internalDate, true) + ' · à ' + entete(m, 'to') }),
+  lecture.replaceChildren(...entetes(m, ref ? el('a', { href: lien, target: '_blank', rel: 'noreferrer', textContent: 'Ouvrir dans Gmail' }) : ''),
     fichiers.length ? el('div', { className: 'liste' }, ...fichiers.map(f => ligneFichier({ id, p: f }))) : '',
     el('div', { className: 'actions reponse' }, el('button', { className: 'fort', textContent: 'Répondre', onclick: () => repondre(false) }),
       destinataires(m, true).cc.length ? el('button', { textContent: 'Répondre à tous', onclick: () => repondre(true) }) : ''),
@@ -1074,7 +1109,8 @@ async function ouvrirMail(colonnes, id, revenir, retour = 'Retour à la liste') 
   if ((m.labelIds || []).includes('UNREAD')) {
     await modifier([id], [], ['UNREAD']);
     majBulle();
-    compter(-1);
+    compter(m, -1);
+    if (tour !== lecture.tour) redessiner(); // déjà revenu à la liste
   }
 }
 
