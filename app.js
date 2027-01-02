@@ -642,23 +642,94 @@ function dessinerDossiers(colonnes) {
   if (curseur !== null) { recherche.focus({ preventScroll: true }); recherche.setSelectionRange(curseur, curseur); } // on tapait
 }
 
+let passage = null, hauteurListe = 0;
+/**
+ * Téléphone : passe de la liste à un expéditeur (« avant ») ou l'inverse (« arriere »).
+ * Son rond et son nom voyagent d'un écran à l'autre. Sans animation ailleurs, ou si l'appareil n'en veut pas.
+ */
+function passer(sens, d, changer) {
+  if (!document.startViewTransition || innerWidth > 760 || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    changer();
+    return Promise.resolve();
+  }
+  const noms = ['rond', 'nom'], marques = [];
+  const marquer = boite => noms.forEach(n => {
+    const x = boite?.querySelector(n === 'rond' ? '.pastille' : '.nom');
+    if (x) { x.style.viewTransitionName = 'voyage-' + n; marques.push(x); }
+  });
+  const effacer = () => marques.splice(0).forEach(x => x.style.viewTransitionName = '');
+  const ligne = () => [...zone.querySelectorAll('.dossiers .dossier')].find(x => {
+    if (x.title !== d.titre) return false;
+    const b = x.getBoundingClientRect();
+    return b.height && b.bottom > 50 && b.top < innerHeight; // hors de l'écran, rien ne voyage
+  });
+  const titre = () => zone.querySelector('.lecture .nom-en-haut h1');
+  document.documentElement.dataset.sens = sens;
+  marquer(sens === 'avant' ? ligne() : titre());
+  const t = passage = document.startViewTransition(() => {
+    effacer();
+    changer();
+    marquer(sens === 'avant' ? titre() : ligne());
+  });
+  t.ready.catch(() => {}); // passée : l'écran a quand même changé
+  t.finished.catch(() => {}).then(() => {
+    effacer();
+    if (passage !== t) return;
+    passage = null;
+    delete document.documentElement.dataset.sens;
+  });
+  return t.updateCallbackDone;
+}
+
+/** Retour à la liste, là où on l'avait laissée. */
+function revenirListe(colonnes, d) {
+  listeOuverte = null;
+  passer('arriere', d, () => {
+    colonnes.classList.remove('ouvert');
+    if (innerWidth <= 760) scrollTo(0, hauteurListe);
+  });
+}
+
 async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
   const lecture = colonnes.lastChild, tour = lecture.tour = (lecture.tour || 0) + 1;
   dossier = d.id || null;
   lecture.dataset.domaine = d.id || '';
   listeOuverte = { d, jetons };
+  const revenir = () => ouvrirListe(colonnes, d, jetons);
+  const barre = () => el('div', { className: 'barre nom-en-haut' },
+    el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => revenirListe(colonnes, d) }),
+    el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
+    d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
+    d.domaine && !d.ancien ? boutonFavori(d) : '',
+    dejaJete(d) ? el('button', { className: 'vert', textContent: 'Ne plus signaler', title: 'Déjà supprimé le ' + jetes[d.nom].split('-').reverse().join('/'), onclick: e => {
+      oublierJete(d.nom);
+      e.target.remove();
+      dire('ne sera plus signalé.', null, 6000, d.titre);
+    } }) : '',
+    d.id && d.id !== 'DRAFT' ? boutonFichiers(d) : '',
+    d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : '');
+  let tete = null, arrivee;
   if (!discret) {
     lecture.dataset.mode = 'liste';
-    colonnes.classList.add('ouvert');
-    if (domaines) dessinerDossiers(colonnes);
-    lecture.replaceChildren(attendre());
+    const montrer = () => {
+      if (tour !== lecture.tour) return;
+      colonnes.classList.add('ouvert');
+      if (domaines) dessinerDossiers(colonnes);
+      tete = barre();
+      lecture.replaceChildren(tete, el('div', { className: 'liste fantomes', role: 'status', 'aria-label': 'Chargement…' },
+        ...Array.from({ length: Math.min(d.total || 4, 8) }, () => el('div', { className: 'fantome' }, el('span'), el('span')))));
+      if (premier && innerWidth <= 760) scrollTo(0, 0);
+    };
+    const premier = !colonnes.classList.contains('ouvert');
+    if (premier) hauteurListe = scrollY;
+    if (premier) arrivee = passer('avant', d, montrer); else montrer();
     if (Date.now() - derniereVerification > 60000) verifier(); // lus ou supprimés ailleurs entre-temps
   }
   try {
     const r = await gmail('messages?' + param({ q: d.q, labelIds: d.id, maxResults: 25, pageToken: jetons.at(-1) }));
     const mails = await Promise.all((r.messages || []).map(m => lireEntetes(m.id)));
+    await arrivee;
     if (tour !== lecture.tour || (discret && lecture.querySelector('.glisse.ouverte, .glisse.bouge'))) return; // un autre dossier a été ouvert entre-temps
-    const revenir = () => ouvrirListe(colonnes, d, jetons);
     const lignes = mails.filter(m => !supprimes.has(m.id)).map(m => {
       const aFinir = (m.labelIds || []).includes('DRAFT'), envoye = aFinir || (m.labelIds || []).includes('SENT'), de = personne(entete(m, envoye ? 'to' : 'from')), nonLu = (m.labelIds || []).includes('UNREAD');
       const ligne = el('button', { className: 'mail' + (nonLu ? ' nonlu' : ''), onclick: () => ouvrirMail(colonnes, m.id, revenir).catch(erreur) },
@@ -667,27 +738,18 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
         el('span', { className: 'petit', textContent: date(m.internalDate) }));
       return glissable(ligne, entete(m, 'subject') || 'mail sans objet', () => supprimerMail(m));
     });
-    lecture.replaceChildren(el('div', { className: 'barre nom-en-haut' },
-      el('button', { className: 'retour contour', textContent: dansAnciens ? 'Anciens' : 'Mails', 'aria-label': (dansAnciens ? 'Anciens' : 'Mails') + ' : retour à la liste', onclick: () => { listeOuverte = null; colonnes.classList.remove('ouvert'); } }),
-      el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
-      d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
-      d.domaine && !d.ancien ? boutonFavori(d) : '',
-      dejaJete(d) ? el('button', { className: 'vert', textContent: 'Ne plus signaler', title: 'Déjà supprimé le ' + jetes[d.nom].split('-').reverse().join('/'), onclick: e => {
-        oublierJete(d.nom);
-        e.target.remove();
-        dire('ne sera plus signalé.', null, 6000, d.titre);
-      } }) : '',
-      d.id && d.id !== 'DRAFT' ? boutonFichiers(d) : '',
-      d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
-      lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
+    // L'en-tête est déjà là, sauf pour une mise à jour en place.
+    lecture.replaceChildren(discret || !tete?.isConnected ? barre() : tete,
+      lignes.length ? el('div', { className: 'liste' + (discret ? '' : ' arrive') }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
       jetons.length > 1 || r.nextPageToken ? el('div', { className: 'barre', style: 'margin-top:14px' },
         el('button', { textContent: 'Plus récents', disabled: jetons.length < 2, onclick: () => ouvrirListe(colonnes, d, jetons.slice(0, -1)) }),
         el('button', { textContent: 'Plus anciens', disabled: !r.nextPageToken, onclick: () => ouvrirListe(colonnes, d, [...jetons, r.nextPageToken]) })) : '');
     if (!discret) lecture.scrollTop = 0;
   } catch (e) {
     if (discret && !(e instanceof Expiree)) return; // la liste déjà affichée reste valable
+    await arrivee;
     erreur(e);
-    if (tour === lecture.tour) lecture.replaceChildren(el('p', { textContent: e.message }),
+    if (tour === lecture.tour) lecture.replaceChildren(tete?.isConnected ? tete : barre(), el('p', { textContent: e.message }),
       el('button', { textContent: 'Réessayer', onclick: () => ouvrirListe(colonnes, d, jetons) }));
   }
 }
@@ -848,7 +910,9 @@ function supprimerDomaine(d) {
   annoncer(job);
   if (dossier === d.id) {
     listeOuverte = dossier = null;
-    montrerDomaines(d.id);
+    const colonnes = zone.querySelector('.colonnes');
+    if (colonnes?.classList.contains('ouvert')) passer('arriere', { titre: '' }, () => { montrerDomaines(d.id); if (innerWidth <= 760) scrollTo(0, hauteurListe); });
+    else montrerDomaines(d.id);
   }
   enFile(async () => {
     if (job.etat === 'annule') return;
