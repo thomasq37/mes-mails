@@ -56,6 +56,10 @@ $('quitter').onclick = () => {
   favoris = new Set();
   localStorage.removeItem('surnoms');
   surnoms = {};
+  localStorage.removeItem('jetes');
+  localStorage.removeItem('jetes-attente');
+  jetes = {};
+  jetesAEcrire = {};
   location.reload();
 };
 $('actualiser').onclick = () => { domaines = null; onglet(vue); };
@@ -419,11 +423,56 @@ async function chargerFavoris() {
     libelleReglages = label || '';
     // Comptés chaque nuit par le ménage, qui n'a pas la limite de Gmail en ligne.
     fichiersParMail = { ...reglages.fichiers, ...fichiersParMail };
+    jetes = appliquerJetes(reglages.supprimes || {}, jetesAEcrire);
+    garder('jetes', jetes);
+    ecrireJetes();
     if (favorisEnCours || favoris !== avant || surnoms !== avantNoms) return; // modifiés pendant la lecture
     surnoms = reglages.surnoms || {};
     favoris = new Set(reglages.favoris || []);
     montrerFavoris();
   } catch (e) { /* on garde ceux de cet appareil */ }
+}
+
+// ---------- Expéditeurs déjà supprimés : signalés s'ils écrivent de nouveau ----------
+let jetes = {}, jetesAEcrire = {}; // { nom: jour } ; en attente d'écriture dans Gmail, null pour oublier
+try { jetes = JSON.parse(localStorage.getItem('jetes')) || {}; } catch (e) { /* relus dans Gmail */ }
+try { jetesAEcrire = JSON.parse(localStorage.getItem('jetes-attente')) || {}; } catch (e) { /* rien en attente */ }
+const MAX_JETES = 2000;
+const dejaJete = d => !!d.domaine && !d.ancien && !favoris.has(d.nom) && Object.hasOwn(jetes, d.nom);
+
+/** Applique des changements ; les plus anciens sont oubliés au-delà de la limite. */
+function appliquerJetes(liste, changements) {
+  const r = { ...liste };
+  for (const [nom, jour] of Object.entries(changements)) { if (jour) r[nom] = jour; else delete r[nom]; }
+  return Object.fromEntries(Object.entries(r).sort((a, b) => b[1].localeCompare(a[1])).slice(0, MAX_JETES));
+}
+
+function noterJete(nom, jour) {
+  if (nom === 'moi') return;
+  jetesAEcrire = { ...jetesAEcrire, [nom]: jour || null };
+  jetes = appliquerJetes(jetes, { [nom]: jour });
+  garder('jetes', jetes);
+  garder('jetes-attente', jetesAEcrire);
+}
+
+let ecritureJetes = false;
+async function ecrireJetes() {
+  const envoi = jetesAEcrire;
+  if (ecritureJetes || !Object.keys(envoi).length || !jeton()) return;
+  ecritureJetes = true;
+  try {
+    await modifierReglages(r => { r.supprimes = appliquerJetes(r.supprimes || {}, envoi); });
+    jetesAEcrire = Object.fromEntries(Object.entries(jetesAEcrire).filter(([nom, jour]) => envoi[nom] !== jour));
+    garder('jetes-attente', jetesAEcrire);
+  } catch (e) { /* gardé sur l'appareil : réessayé à la prochaine occasion */ } finally { ecritureJetes = false; }
+}
+
+/** L'expéditeur n'est plus signalé. */
+function oublierJete(nom) {
+  noterJete(nom, '');
+  ecrireJetes();
+  const colonnes = zone.querySelector('.colonnes');
+  if (vue === 'mails' && domaines && colonnes?.querySelector('.dossiers input')) dessinerDossiers(colonnes);
 }
 
 // ---------- Nom personnel d'un domaine, affiché entre parenthèses ----------
@@ -525,6 +574,7 @@ function dessinerDossiers(colonnes) {
       'aria-current': String(d.id === dossier), onclick: () => estAnciens(d) && !dansAnciens ? essayer(ouvrirAnciens)(colonnes) : ouvrirListe(colonnes, d) },
       pastille(d), estAnciens(d) && dansAnciens ? el('span', { className: 'nom', textContent: 'Tous les anciens' }) : nomDomaine(d),
       d.nonLus && d.domaine && !d.ancien && favoris.has(d.nom) ? el('span', { className: 'etoile-favori', role: 'img', 'aria-label': 'Favori', textContent: '★' }) : '',
+      d.nonLus && dejaJete(d) ? el('span', { className: 'deja', textContent: 'Déjà supprimé' }) : '',
       d.nonLus ? el('span', { className: 'badge', textContent: d.nonLus, 'aria-label': d.nonLus + ' non lus' }) : '',
       el('span', { className: 'petit', textContent: d.total }));
     return d.domaine ? glissable(ligne, d.titre, () => { supprimerDomaine(d); return true; }, true, () => nommerDomaine(d)) : ligne;
@@ -545,9 +595,10 @@ function dessinerDossiers(colonnes) {
     if (dansAnciens) return liste.replaceChildren(...(ok.length ? ok.sort((a, b) => a.nom.localeCompare(b.nom)).map(bouton) : [el('p', { className: 'petit', textContent: 'Aucun expéditeur trouvé.' })]));
     // Un favori avec des non lus monte dans le premier groupe, en tête et avec son étoile.
     const nonLus = ok.filter(d => d.nonLus).sort((a, b) => favoris.has(b.nom) - favoris.has(a.nom));
-    const preferes = ok.filter(d => !d.nonLus && favoris.has(d.nom)), lus = ok.filter(d => !d.nonLus && !favoris.has(d.nom));
+    const preferes = ok.filter(d => !d.nonLus && favoris.has(d.nom)), connus = ok.filter(d => !d.nonLus && dejaJete(d)), lus = ok.filter(d => !d.nonLus && !favoris.has(d.nom) && !dejaJete(d));
     liste.replaceChildren(...(nonLus.length ? [el('h2', { textContent: 'Avec des non lus' }), ...nonLus.map(bouton)] : []),
       ...(preferes.length ? [el('h2', { className: 'h-favoris', textContent: '★ Favoris' }), ...preferes.map(bouton)] : []),
+      ...(connus.length ? [el('h2', { className: 'h-deja', textContent: 'Déjà supprimés avant' }), ...connus.map(bouton)] : []),
       ...(lus.length ? [el('h2', { textContent: 'Tout est lu' }), ...lus.map(bouton)] : []));
   };
   recherche.oninput = dessiner;
@@ -592,6 +643,11 @@ async function ouvrirListe(colonnes, d, jetons = [''], discret = false) {
       el('h1', {}, d.id ? pastille(d) : '', nomDomaine(d)),
       d.domaine ? el('button', { className: 'icone crayon', title: 'Donner un nom', 'aria-label': 'Donner un nom à ' + d.titre, onclick: () => nommerDomaine(d) }) : '', d.total ? el('span', { className: 'petit', textContent: nb(d.total, 'mail') }) : '',
       d.domaine && !d.ancien ? boutonFavori(d) : '',
+      dejaJete(d) ? el('button', { className: 'vert', textContent: 'Ne plus signaler', title: 'Déjà supprimé le ' + jetes[d.nom].split('-').reverse().join('/'), onclick: e => {
+        oublierJete(d.nom);
+        e.target.remove();
+        dire('ne sera plus signalé.', null, 6000, d.titre);
+      } }) : '',
       d.id && d.id !== 'DRAFT' ? boutonFichiers(d) : '',
       d.nonLus ? boutonToutLu(colonnes, d, revenir) : '', d.domaine ? boutonSupprimer(d) : ''),
       lignes.length ? el('div', { className: 'liste' }, ...lignes) : el('p', { textContent: 'Aucun mail ici.' }),
@@ -793,6 +849,9 @@ function supprimerDomaine(d) {
       } else {
         await gmail('labels/' + d.id, null, 'DELETE');
         job.reste = false;
+        job.jeteAvant = jetes[d.nom] || '';
+        job.note = true;
+        noterJete(d.nom, new Date().toLocaleDateString('sv')); // jour local, AAAA-MM-JJ
         if (domaines) domaines.liste = domaines.liste.filter(x => x.id !== d.id);
         if (anciens) anciens = anciens.filter(x => x.id !== d.id);
       }
@@ -811,7 +870,7 @@ function enFile(faire) {
   clearTimeout(verifierPlusTard);
   fileSuppressions = fileSuppressions.then(faire).catch(erreur).then(() => {
     clearTimeout(verifierPlusTard);
-    verifierPlusTard = setTimeout(() => { if (jeton()) verifier(); }, 2500); // une seule fois, la série finie
+    verifierPlusTard = setTimeout(() => { if (jeton()) { ecrireJetes(); verifier(); } }, 2500); // une seule fois, la série finie
   });
 }
 
@@ -852,6 +911,7 @@ function annulerSuppression(job) {
       if (e instanceof Expiree) throw e;
       return dire(e.message, { nom: 'Réessayer', faire: () => annulerSuppression(job) }, 12000);
     }
+    if (job.note) noterJete(d.nom, job.jeteAvant);
     majBulle();
     const remettre = liste => [...liste.filter(x => x.id !== d.id && x.id !== job.id), { ...d, id: job.id }];
     if (d.ancien) { if (anciens) anciens = remettre(anciens).sort((a, b) => a.nom.localeCompare(b.nom)); } else if (domaines) domaines.liste = remettre(domaines.liste);
@@ -1488,7 +1548,19 @@ async function vueMenage(haut) {
     r ? el('ul', {}, li(nb(r.newsletters, 'mail') + ' de newsletters à la corbeille'),
       li(nb(r.archives, 'mail') + ' vers Anciens' + (r.expediteurs.length ? ' : ' + r.expediteurs.slice(0, 15).join(', ') +
         (r.expediteurs.length > 15 ? ' et ' + (r.expediteurs.length - 15) + ' autres' : '') : '')),
-      li(nb(r.classes, 'mail') + ' classés'), r.anciens ? li(nb(r.anciens, 'ancien') + ' rangés par expéditeur') : '', li(r.vides.length ? 'Expéditeurs vides retirés : ' + r.vides.join(', ') : 'Aucun expéditeur vide')) : '');
+      li(nb(r.classes, 'mail') + ' classés'), r.anciens ? li(nb(r.anciens, 'ancien') + ' rangés par expéditeur') : '', li(r.vides.length ? 'Expéditeurs vides retirés : ' + r.vides.join(', ') : 'Aucun expéditeur vide')) : '', listeJetes());
+}
+
+function listeJetes() {
+  const noms = Object.entries(jetes).sort((a, b) => b[1].localeCompare(a[1]) || a[0].localeCompare(b[0]));
+  if (!noms.length) return '';
+  return el('details', {}, el('summary', { textContent: 'Expéditeurs supprimés (' + noms.length + ')' }),
+    el('p', { className: 'petit', textContent: 'S’ils écrivent de nouveau, ils sont signalés dans la liste des mails.' }),
+    el('div', { className: 'liste' }, ...noms.map(([nom, jour]) => {
+      const l = el('div', { className: 'ligne serree' }, el('div', {}, el('strong', { textContent: nom }), el('div', { className: 'petit', textContent: 'supprimé le ' + jour.split('-').reverse().join('/') })),
+        el('button', { className: 'discret', textContent: 'Oublier', 'aria-label': 'Oublier ' + nom, onclick: () => { oublierJete(nom); l.remove(); } }));
+      return l;
+    })));
 }
 
 // ---------- Départ ----------
