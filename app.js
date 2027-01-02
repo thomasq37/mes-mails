@@ -68,19 +68,25 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
 (() => {
   const SEUIL = 64, rond = el('div', { id: 'tirer', role: 'status' }, el('span', { className: 'fleche' }), el('span', { className: 'dit' }));
   document.body.append(rond);
-  let depart = null, tire = false, y = 0, occupe = false;
+  let depart = null, tire = false, y = 0, occupe = false, repos = SEUIL;
+  const trouverBarre = () => [...zone.querySelectorAll('.dossiers .champ, .filtres input[type=search]')].map(x => x.getBoundingClientRect())
+    .find(r => r.width && r.top >= 0 && r.bottom <= innerHeight);
+  /** Où le rond s'arrête : au milieu de la barre de recherche, sinon juste sous le bandeau. */
+  const mesurer = () => {
+    const barre = trouverBarre();
+    repos = (barre ? barre.top + barre.height / 2 - rond.offsetHeight / 2 : document.querySelector('header').getBoundingClientRect().bottom + 8) - rond.offsetTop;
+  };
   const placer = (n, anime) => {
     y = n;
     rond.classList.toggle('anime', !!anime);
     rond.classList.toggle('pret', n >= SEUIL);
-    rond.style.transform = 'translate(-50%, ' + n + 'px)';
+    rond.style.transform = 'translate(-50%, ' + (n <= SEUIL ? n * repos / SEUIL : repos + (n - SEUIL) * .25) + 'px)';
     rond.style.opacity = Math.min(1, n / 40);
     rond.firstChild.style.rotate = n * 4 + 'deg';
   };
   /** La coche s'étire jusqu'à recouvrir la barre de recherche, puis s'efface. Faux si la barre n'est pas à l'écran. */
   const recouvrir = async attendreUnPeu => {
-    const barre = [...zone.querySelectorAll('.dossiers .champ, .filtres input[type=search]')].map(x => x.getBoundingClientRect())
-      .find(r => r.width && r.top >= 0 && r.bottom <= innerHeight);
+    const barre = trouverBarre();
     if (!barre || matchMedia('(prefers-reduced-motion:reduce)').matches) return false;
     await attendreUnPeu(220); // le temps de voir la coche dans le rond
     rond.classList.add('etale');
@@ -144,6 +150,7 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
       if (Math.hypot(dx, dy) < 6) return;
       if (e.touches.length > 1 || dy < Math.abs(dx) * 1.3 || document.querySelector('dialog[open]')) { depart = null; return; } // défilement, glissement ou appui long
       tire = true;
+      mesurer();
     }
     if (e.cancelable) e.preventDefault();
     placer(Math.max(0, Math.min(96, dy * .5)));
