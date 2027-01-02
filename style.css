@@ -298,3 +298,7 @@ html[data-sens=arriere]::view-transition-new(root) { animation-name:avancer; }
 @keyframes reculer { to { transform:translateX(-25%); opacity:.5; } }
 @keyframes avancer { from { transform:translateX(-25%); opacity:.5; } }
 @media (prefers-reduced-motion:reduce) { .fantome span, .arrive { animation:none; } }
+.pied { margin:14px 0; }
+.etroit > .barre .revenir { display:inline-flex; align-items:center; max-width:100%; }
+.revenir span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (min-width:761px) { .revenir::before { content:"‹"; margin-right:7px; } }

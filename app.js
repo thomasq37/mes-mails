@@ -62,7 +62,7 @@ $('quitter').onclick = () => {
   jetesAEcrire = {};
   location.reload();
 };
-$('actualiser').onclick = () => { domaines = null; onglet(vue); };
+$('actualiser').onclick = () => { domaines = null; onglet(vue, vue === 'mails' ? null : origine); };
 
 // ---------- Tirer vers le bas pour actualiser (téléphone) ----------
 (() => {
@@ -118,7 +118,7 @@ $('actualiser').onclick = () => { domaines = null; onglet(vue); };
         if (echecVerification) erreur(echecVerification); else reussi = !!jeton();
       } else {
         domaines = null;
-        reussi = await onglet(vue) === true;
+        reussi = await onglet(vue, vue === 'mails' ? null : origine) === true;
       }
     } catch (e) { erreur(e); }
     await pause;
@@ -187,23 +187,57 @@ async function demarrer() {
   } catch (e) { montrerConnexion(e.message); }
 }
 
-async function onglet(v) {
+let origine = null; // page d'où l'on vient, gardée telle quelle : { nom, revenir }
+
+/** Ouvre une rubrique en glissant, avec de quoi revenir exactement où l'on était. */
+function allerVers(v, nom) {
+  const avant = { vue, origine, noeuds: [...zone.childNodes], page: scrollY };
+  const hauts = [...zone.querySelectorAll('.dossiers, .lecture')].map(x => [x, x.scrollTop]);
+  const revenir = () => passer('arriere', () => {
+    origine = avant.origine;
+    if (avant.vue === 'mails' && !domaines) return void onglet('mails'); // relu entre-temps
+    choisirOnglet(avant.vue);
+    avant.noeuds.forEach(x => x.querySelectorAll?.('.arrive').forEach(y => y.classList.remove('arrive')));
+    zone.replaceChildren(...avant.noeuds);
+    hauts.forEach(([x, h]) => x.scrollTop = h);
+    zone.querySelectorAll('[data-compte]').forEach(b => peindreCompte(b, b.dataset.compte));
+    const partis = [...zone.querySelectorAll('.fichier[data-mail]')].filter(x => supprimes.has(x.dataset.mail));
+    partis.forEach(x => x.remove());
+    if (partis.length && !zone.querySelector('.fichier')) onglet(vue, origine);
+    scrollTo(0, avant.page);
+  }).then(redessiner);
+  return passer('avant', () => {
+    onglet(v, { nom, revenir });
+    scrollTo(0, 0);
+  });
+}
+
+/** Bouton de retour vers la page d'où l'on vient, s'il y en a une. */
+const boutonOrigine = () => origine ? el('div', { className: 'barre' },
+  el('button', { className: 'retour revenir contour', 'aria-label': origine.nom + ' : retour', onclick: origine.revenir }, el('span', { textContent: origine.nom }))) : '';
+
+function choisirOnglet(v) {
   vue = VUES[v] ? v : 'mails';
   sessionStorage.setItem('vue', vue);
   document.querySelectorAll('[role=tab]').forEach(b => {
     b.setAttribute('aria-selected', b.dataset.vue === vue);
     if (b.dataset.vue === vue && $('titre')) $('titre').textContent = vue === 'mails' ? '' : (b.querySelector('.nom') || b).textContent;
   });
+}
+
+async function onglet(v, depuis = null) {
+  choisirOnglet(v);
+  origine = depuis;
   if (innerWidth > 760) compterTout(); // sur téléphone, à l'ouverture du menu
-  const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, attendre());
+  const moi = vue, haut = el('div', { className: moi === 'mails' ? 'colonnes' : 'etroit' }, moi === 'mails' ? '' : boutonOrigine(), moi === 'fichiers' ? fantomes(6) : attendre());
   zone.replaceChildren(haut);
   try {
     await VUES[moi](haut);
     return true;
   } catch (e) {
     erreur(e);
-    if (haut.isConnected) haut.replaceChildren(el('div', { className: 'etroit' }, el('p', { textContent: e.message }),
-      el('button', { textContent: 'Réessayer', onclick: () => onglet(moi) })));
+    if (haut.isConnected) haut.replaceChildren(moi === 'mails' ? '' : boutonOrigine(), el('div', { className: 'etroit' }, el('p', { textContent: e.message }),
+      el('button', { textContent: 'Réessayer', onclick: () => onglet(moi, depuis) })));
   }
 }
 // Sur téléphone, les rubriques sont dans un menu : il se referme une fois le choix fait.
@@ -409,7 +443,10 @@ async function vueMails(colonnes) {
     const id = aOuvrir;
     aOuvrir = '';
     colonnes.classList.add('ouvert');
-    ouvrirMail(colonnes, id, () => onglet('fichiers'), 'Retour aux pièces jointes').catch(erreur);
+    ouvrirMail(colonnes, id, origine?.revenir || (() => onglet('fichiers')), 'Retour aux pièces jointes', structures.get(id)).catch(e => {
+      erreur(e);
+      lecture.querySelector('.fantomes')?.replaceWith(el('p', { textContent: e.message }));
+    });
   } else if (listeOuverte) {
     reprendre = true;
     colonnes.classList.add('ouvert');
@@ -642,18 +679,21 @@ function dessinerDossiers(colonnes) {
   if (curseur !== null) { recherche.focus({ preventScroll: true }); recherche.setSelectionRange(curseur, curseur); } // on tapait
 }
 
-let passage = null, hauteurListe = 0;
+let passage = null, hauteurListe = 0, enPassage = false;
 /**
  * Téléphone : passe de la liste à un expéditeur (« avant ») ou l'inverse (« arriere »).
  * La page glisse depuis la droite, ou y repart. Sans animation ailleurs, ou si l'appareil n'en veut pas.
  */
 function passer(sens, changer) {
-  if (!document.startViewTransition || innerWidth > 760 || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+  if (enPassage || !document.startViewTransition || innerWidth > 760 || document.hidden || matchMedia('(prefers-reduced-motion:reduce)').matches) {
     changer();
     return Promise.resolve();
   }
   document.documentElement.dataset.sens = sens;
-  const t = passage = document.startViewTransition(changer);
+  const t = passage = document.startViewTransition(() => {
+    enPassage = true; // un changement d'écran dans un autre ne glisse qu'une fois
+    try { changer(); } finally { enPassage = false; }
+  });
   t.ready.catch(() => {}); // passée : l'écran a quand même changé
   t.finished.catch(() => {}).then(() => {
     if (passage !== t) return;
@@ -1416,13 +1456,15 @@ function ligneFichier(f, detail) {
   };
   const icone = (dessin, texte, onclick) => el('button', { className: 'icone ' + dessin, title: texte, 'aria-label': texte + ' ' + nom, onclick });
   // Toucher le fichier l'ouvre ; ce qui ne s'affiche pas dans un navigateur est téléchargé.
-  return el('div', { className: 'ligne fichier' },
+  const ligne = el('div', { className: 'ligne fichier' },
     el('button', { className: 'ouvrir', 'aria-label': (apercu ? 'Voir ' : 'Enregistrer ') + nom, onclick: lancer(apercu ? voir : telecharger) }, etiquette,
       el('span', { className: 'textes' }, el('strong', { textContent: nom }),
         detail ? el('span', { className: 'petit coupe', textContent: detail.quoi }) : '',
         el('span', { className: 'petit', textContent: [detail?.quand, poids(f.p.body?.size || 0)].filter(Boolean).join(' · ') }))),
     icone('bas', 'Télécharger', lancer(telecharger)),
-    detail ? icone('enveloppe', 'Ouvrir le mail de', () => { aOuvrir = f.id; onglet('mails'); }) : '');
+    detail ? icone('enveloppe', 'Ouvrir le mail de', () => { aOuvrir = f.id; allerVers('mails', 'Pièces jointes'); }) : '');
+  if (detail) ligne.dataset.mail = f.id;
+  return ligne;
 }
 
 const genreFichier = nom => Object.keys(EXT).find(g => EXT[g].split(' ').includes(extension(nom))) || 'autre';
@@ -1461,7 +1503,7 @@ const enCompte = new Map(); // calculs en cours : ils continuent si on quitte le
 const garder = (cle, valeur) => { try { localStorage.setItem(cle, JSON.stringify(valeur)); } catch (e) { /* plus de place : recompté la prochaine fois */ } };
 
 function boutonFichiers(d) {
-  const b = el('button', { className: 'violet', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; onglet('fichiers'); } });
+  const b = el('button', { className: 'violet', onclick: () => { filtre = { recherche: '', type: '', logos: false, dossier: d.id }; allerVers('fichiers', surnom(d) || d.titre); } });
   if (d.domaine) {
     b.dataset.compte = d.id;
     compterFichiers(d.id);
@@ -1543,7 +1585,7 @@ async function vueFichiers(haut) {
   const recherche = el('input', { type: 'search', value: filtre.recherche, placeholder: 'Nom, expéditeur, année, mot dans le document…', 'aria-label': 'Chercher une pièce jointe' });
   const types = el('div', { className: 'actions puces', role: 'group', 'aria-label': 'Type de fichier' });
   const logos = el('input', { type: 'checkbox', checked: filtre.logos, onchange: () => { filtre.logos = logos.checked; chercher(); } });
-  const liste = el('div', { className: 'liste' }), pied = el('p');
+  const liste = el('div', { className: 'liste' }), pied = el('div', { className: 'pied' });
   // Les noms suffisent : inutile de relire les compteurs de chaque domaine.
   const tous = (await libelles()).filter(l => l.name.startsWith('Domaines/') || l.name === 'Anciens' || (FIXES[l.id] && l.id !== 'DRAFT') || l.id === filtre.dossier)
     .map(l => ({ id: l.id, titre: FIXES[l.id] || l.name.replace('Domaines/', '').replace(/^Anciens\/(.*)/, '$1 (anciens)'), fixe: !l.name.includes('/') }))
@@ -1564,7 +1606,7 @@ async function vueFichiers(haut) {
       onclick: () => { filtre.type = cle; chercher(); } })));
     if (!pageToken) liste.replaceChildren();
     liste.hidden = !liste.children.length;
-    pied.replaceChildren(attendre('Recherche…'));
+    pied.replaceChildren(pageToken ? attendre('Recherche…') : fantomes(6));
     try {
       const r = await gmail('messages?' + param({ q: requeteFichiers(), labelIds: filtre.dossier, maxResults: 15, pageToken }));
       const mails = await Promise.all((r.messages || []).map(m => lireStructure(m.id)));
@@ -1586,7 +1628,7 @@ async function vueFichiers(haut) {
   };
   let attente2;
   recherche.oninput = () => { clearTimeout(attente2); attente2 = setTimeout(() => { filtre.recherche = recherche.value; chercher(); }, 800); };
-  haut.replaceChildren(el('div', { className: 'filtres' }, recherche, domaine, types,
+  haut.replaceChildren(boutonOrigine(), el('div', { className: 'filtres' }, recherche, domaine, types,
     el('label', { className: 'petit' }, logos, ' Afficher aussi les logos et images de signature')), liste, pied);
   await chercher();
 }
